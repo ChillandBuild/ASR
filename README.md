@@ -1,7 +1,7 @@
 # Roman-script Tanglish ASR
 
 Speech recognition for Tamil–English code-mixed speech (Tanglish), written in **Roman script**.
-Base models: OpenAI Whisper tiny and base, full fine-tuning with the conv front-end (conv1/conv2) frozen; no LoRA.
+Base models: OpenAI Whisper tiny, base and small, full fine-tuning with the conv front-end (conv1/conv2) frozen; no LoRA.
 
 > Fresh start (24 Nov 2026): new dataset, new training. The earlier pilot (Oct 2026) is archived outside this repo.
 
@@ -50,7 +50,7 @@ Rules the code enforces: output must go inside `private_outputs/`, a run never o
 and accuracy is scored only after a human has reviewed the reference transcripts
 (`private_outputs/<run>/reference_review.csv`).
 
-## Fine-tuning Whisper tiny and base
+## Fine-tuning Whisper tiny, base and small
 
 Commands below are for Windows PowerShell, run from the repo root. Outputs go under `private_outputs/`.
 Each command is one line; do not use `\` line continuations.
@@ -63,6 +63,13 @@ $env:PYTHONUTF8 = "1"
 
 # 2. Local smoke test on CPU (one epoch, 64 train and 16 validation clips)
 .venv\Scripts\python.exe -m tanglish_asr.finetune --model tiny --data_dir private_outputs/finetune_data_v1 --output_dir private_outputs/runs/local_smoke --epochs 1 --max_train_samples 64 --max_val_samples 16
+
+# 2b. Whisper small on a local 8 GB GPU: batch 4 x 4 accumulation steps keeps the effective batch at 16.
+#     On Windows, set NVIDIA Control Panel > Manage 3D Settings > CUDA - Sysmem Fallback Policy to
+#     "Prefer No Sysmem Fallback" for this python.exe, so running out of GPU memory fails instead of crawling.
+#     If it stops, rerun the same command with --resume.
+.venv\Scripts\python.exe -m tanglish_asr.finetune --model small --data_dir private_outputs/finetune_data_v2 --output_dir private_outputs/runs/small_local_smoke --epochs 1 --batch_size 4 --grad_accum 4 --max_train_samples 64 --max_val_samples 16 --num_workers 2
+.venv\Scripts\python.exe -m tanglish_asr.finetune --model small --data_dir private_outputs/finetune_data_v2 --output_dir private_outputs/runs/small_v2_local --epochs 10 --batch_size 4 --grad_accum 4 --learning_rate 1e-5 --patience 3 --num_workers 2
 
 # 3. Baseline score of the untuned model on the validation split
 .venv\Scripts\python.exe -m tanglish_asr.whisper_eval --model openai/whisper-tiny --split private_outputs/finetune_data_v1/val.jsonl --review_csv private_outputs/finetune_data_v1/val_review.csv --output_json private_outputs/baseline/tiny_val.json

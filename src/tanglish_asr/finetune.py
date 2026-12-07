@@ -1,4 +1,4 @@
-"""Resumable full fine-tuning of Whisper tiny/base on Tanglish splits.
+"""Resumable full fine-tuning of Whisper tiny/base/small on Tanglish splits.
 
 Each completed epoch commits in this order: best checkpoint (when WER improves), metrics line,
 then `last/training_state.pt` written through a temporary file. The state file is the commit
@@ -28,7 +28,8 @@ from .normalize import cleanup
 from .whisper_data import SpeechDataset, collate, load_processor, prepare_model, read_split
 from .whisper_eval import generate_texts
 
-MODELS = {'tiny': 'openai/whisper-tiny', 'base': 'openai/whisper-base'}
+MODELS = {'tiny': 'openai/whisper-tiny', 'base': 'openai/whisper-base',
+          'small': 'openai/whisper-small'}
 RESUME_KEYS = ('model', 'train_sha256', 'val_sha256', 'batch_size', 'grad_accum', 'learning_rate', 'seed')
 MAX_GRAD_NORM = 1.0
 
@@ -382,7 +383,7 @@ def train(config: TrainConfig, components: Components | None = None,
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description='Resumable Whisper tiny/base fine-tuning.')
+    parser = argparse.ArgumentParser(description='Resumable Whisper tiny/base/small fine-tuning.')
     parser.add_argument('--model', required=True, choices=sorted(MODELS))
     parser.add_argument('--data_dir', required=True, type=Path)
     parser.add_argument('--output_dir', required=True, type=Path,

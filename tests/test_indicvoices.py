@@ -156,6 +156,27 @@ class IndicVoicesTests(unittest.TestCase):
         drafts.write_text('clip_id,roman_transcript,audio_issue\nt1,naan varen,none\n', encoding='utf-8')
         self.assertEqual([r['clip_id'] for r in load_drafts(dataset)], ['a'])
 
+    def test_dev_validation_trains_on_all_train_batches_and_validates_on_dev(self):
+        dataset = self.dataset(default_clips(), dev_speakers=('d0', 'd1', 'd2'))
+        write_batch(dataset, 'dev', 'dev_001', [clip('v0', 'd0', 'q0'), clip('v1', 'd1', 'q1'),
+                                                clip('v2', 'd2', 'q2', issue='unclear')])
+        output = self.root / 'private_outputs' / 'splits'
+        report = build_splits(dataset, output, self.root, val_source='dev')
+
+        def ids(name):
+            return [json.loads(line)['clip_id']
+                    for line in (output / name).read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(ids('train.jsonl'), sorted(f'c{i}' for i in range(10)))
+        self.assertEqual(ids('val.jsonl'), ['v0', 'v1'])
+        self.assertEqual(report['val_source'], 'dev')
+        self.assertEqual(report['val_excluded'], {'audio_issue': 1})
+
+    def test_dev_validation_refuses_a_speaker_in_both_train_and_dev(self):
+        dataset = self.dataset(default_clips(), dev_speakers=('d0',))
+        write_batch(dataset, 'dev', 'dev_001', [clip('v0', 'd0', 'q0'), clip('v1', 's3', 'q1')])
+        with self.assertRaisesRegex(ValueError, 'share'):
+            build_splits(dataset, self.root / 'private_outputs' / 'splits', self.root, val_source='dev')
+
     def test_speaker_also_in_dev_or_test_fails(self):
         dataset = self.dataset(default_clips(), dev_speakers=('s3',))
         with self.assertRaisesRegex(ValueError, 'dev'):

@@ -19,6 +19,7 @@ from .common import protect_private_write, sha256
 from .normalize import cleanup
 
 MAX_DURATION_S = 30.0
+VAL_SOURCES = ('holdout', 'dev')
 EXCLUSION_ORDER = ('missing_audio', 'audio_issue', 'bracket_marker', 'empty_text',
                    'non_latin', 'too_long', 'bad_audio_format')
 DRAFT_SUFFIX = '_drafts.csv'
@@ -36,7 +37,7 @@ def _read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(stream))
 
 
-def load_drafts(dataset_dir: Path) -> list[dict]:
+def load_drafts(dataset_dir: Path, split: str = 'train') -> list[dict]:
     batches = dataset_dir / 'transcription' / 'batches'
     rows: list[dict] = []
     seen: set[str] = set()
@@ -47,8 +48,8 @@ def load_drafts(dataset_dir: Path) -> list[dict]:
         if not drafts.is_file():
             continue
         items = _read_csv(manifest)
-        # Dev and test drafts are kept for evaluation and never enter the training splits.
-        if {(item.get('split') or '').strip() for item in items} != {'train'}:
+        # Only batches of the requested split load, so dev and test drafts never leak into training.
+        if {(item.get('split') or '').strip() for item in items} != {split}:
             continue
         manifest_rows: dict[str, dict] = {}
         for item in items:
@@ -180,8 +181,19 @@ def _check_speaker_overlap(dataset_dir: Path, rows: list[dict]) -> None:
             raise ValueError(f'{split} candidates share {len(shared)} speaker(s) with the kept training data')
 
 
+def _check_disjoint(train: list[dict], val: list[dict]) -> None:
+    for key in ('speaker_id', 'recording_id'):
+        shared = {r[key] for r in train} & {r[key] for r in val}
+        if shared:
+            raise ValueError(f'train and dev share {len(shared)} {key} value(s)')
+
+
 def build_splits(dataset_dir: Path, output_dir: Path, root: Path,
-                 val_fraction: float = 0.10, seed: int = 42) -> dict:
+                 val_fraction: float = 0.10, seed: int = 42, val_source: str = 'holdout') -> dict:
+    """Write train/val JSONL. val_source 'holdout' carves validation out of the train batches
+    by speaker; 'dev' trains on every usable train clip and validates on the dev batches."""
+    if val_source not in VAL_SOURCES:
+        raise ValueError(f'val_source must be one of {VAL_SOURCES}, got {val_source!r}')
     dataset_dir = Path(dataset_dir).resolve()
     root = Path(root).resolve()
     output_dir = Path(output_dir).resolve()
@@ -192,7 +204,15 @@ def build_splits(dataset_dir: Path, output_dir: Path, root: Path,
         raise ValueError(f'output_dir already exists: {output_dir}')
 
     kept, excluded = filter_rows(load_drafts(dataset_dir))
-    train, val = split_rows(kept, val_fraction, seed)
+    val_excluded = None
+    if val_source == 'dev':
+        train = kept
+        val, val_excluded = filter_rows(load_drafts(dataset_dir, 'dev'))
+        if not val:
+            raise ValueError('No usable dev clips for validation')
+        _check_disjoint(train, val)
+    else:
+        train, val = split_rows(kept, val_fraction, seed)
     _check_speaker_overlap(dataset_dir, kept)
     train = sorted(train, key=lambda r: r['clip_id'])
     val = sorted(val, key=lambda r: r['clip_id'])
@@ -222,7 +242,8 @@ def build_splits(dataset_dir: Path, output_dir: Path, root: Path,
         writer.writerows(review_rows)
 
     report = {
-        'kept': len(kept),
+        'val_source': val_source,
+        'kept': len(train) + len(val),
         'excluded': excluded,
         'train_clips': len(train),
         'val_clips': len(val),
@@ -236,6 +257,9 @@ def build_splits(dataset_dir: Path, output_dir: Path, root: Path,
         'val_sha256': sha256(val_path),
         'reference_status': 'machine_draft',
     }
+    if val_excluded is not None:
+        report['val_excluded'] = val_excluded
+        report['val_fraction'] = None
     _write_text(output_dir / 'split_report.json',
                 json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n')
     return report
@@ -247,8 +271,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--output_dir', type=Path, required=True)
     parser.add_argument('--val_fraction', type=float, default=0.10)
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--val_source', choices=VAL_SOURCES, default='holdout',
+                        help="'holdout': 10%% of train speakers; 'dev': validate on the dev batches")
     args = parser.parse_args(argv)
-    report = build_splits(args.dataset_dir, args.output_dir, Path.cwd(), args.val_fraction, args.seed)
+    report = build_splits(args.dataset_dir, args.output_dir, Path.cwd(), args.val_fraction, args.seed,
+                          args.val_source)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

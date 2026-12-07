@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from tanglish_asr.cloud import chunked, files_to_upload, remote_data_dir
+from tanglish_asr.cloud import chunked, files_to_upload, pending_uploads, remote_data_dir
 
 
 class FilesToUploadTests(unittest.TestCase):
@@ -93,6 +93,24 @@ class RemoteDataDirTests(unittest.TestCase):
         for bad in ('Data/splits', 'private_outputs', 'private_outputs_old/splits', ''):
             with self.assertRaises(ValueError):
                 remote_data_dir(bad)
+
+
+class PendingUploadsTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        folder = Path(self._tmp.name)
+        self.pairs = []
+        for name, size in (('a.wav', 4), ('b.wav', 6), ('c.wav', 8)):
+            (folder / name).write_bytes(b'x' * size)
+            self.pairs.append((folder / name, f'data/{name}'))
+
+    def test_skips_remote_files_with_the_same_size(self):
+        pending = pending_uploads(self.pairs, {'data/a.wav': 4, 'data/b.wav': 999})
+        self.assertEqual([remote for _, remote in pending], ['data/b.wav', 'data/c.wav'])
+
+    def test_nothing_on_the_volume_means_everything_is_pending(self):
+        self.assertEqual(pending_uploads(self.pairs, {}), self.pairs)
 
 
 class ChunkedTests(unittest.TestCase):

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import modal
 
-from tanglish_asr.cloud import chunked, files_to_upload, remote_data_dir
+from tanglish_asr.cloud import chunked, files_to_upload, pending_uploads, remote_data_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REMOTE_ROOT = Path('/root/asr')
@@ -29,7 +29,8 @@ image = (
 
 @app.function(image=image, gpu='T4', cpu=4, timeout=6 * 3600, retries=modal.Retries(max_retries=3),
               volumes={str(REMOTE_ROOT / 'private_outputs'): volume})
-def train_remote(model: str, run_name: str, data_dir: str, epochs: int, smoke: bool) -> dict:
+def train_remote(model: str, run_name: str, data_dir: str, epochs: int, smoke: bool,
+                 learning_rate: float, patience: int) -> dict:
     from tanglish_asr.finetune import TrainConfig, train
 
     if smoke:
@@ -42,6 +43,8 @@ def train_remote(model: str, run_name: str, data_dir: str, epochs: int, smoke: b
         data_dir=REMOTE_ROOT / data_dir,
         output_dir=Path('private_outputs/runs') / run_name,
         epochs=epochs,
+        learning_rate=learning_rate,
+        patience=patience,
         num_workers=4,
         max_train_samples=max_train,
         max_val_samples=max_val,
@@ -68,7 +71,12 @@ def _checked_data_dir(data_dir: str) -> str:
 
 @app.local_entrypoint()
 def upload(data_dir: str = 'private_outputs/finetune_data_v1') -> None:
-    pairs = files_to_upload(REPO_ROOT, Path(_checked_data_dir(data_dir)))
+    wanted = files_to_upload(REPO_ROOT, Path(_checked_data_dir(data_dir)))
+    remote_sizes = {entry.path.lstrip('/'): entry.size
+                    for entry in volume.listdir('/', recursive=True)
+                    if entry.type == modal.volume.FileEntryType.FILE}
+    pairs = pending_uploads(wanted, remote_sizes)
+    print(f'{len(wanted) - len(pairs)} of {len(wanted)} files already on the volume, skipped', flush=True)
     grand_total = sum(local_path.stat().st_size for local_path, _ in pairs)
     print(f'uploading {len(pairs)} files, {grand_total / 1e6:.1f} MB', flush=True)
     done_files, done_bytes = 0, 0
@@ -86,7 +94,7 @@ def upload(data_dir: str = 'private_outputs/finetune_data_v1') -> None:
 
 @app.local_entrypoint()
 def main(model: str, run_name: str, data_dir: str = 'private_outputs/finetune_data_v1',
-         epochs: int = 8, smoke: bool = False) -> None:
+         epochs: int = 8, smoke: bool = False, learning_rate: float = 1e-5, patience: int = 3) -> None:
     from tanglish_asr.finetune import MODELS
 
     if not RUN_NAME_PATTERN.fullmatch(run_name):
@@ -95,7 +103,12 @@ def main(model: str, run_name: str, data_dir: str = 'private_outputs/finetune_da
         raise SystemExit(f'model must be one of {sorted(MODELS)}, got {model!r}')
     if epochs < 1:
         raise SystemExit(f'epochs must be at least 1, got {epochs}')
-    summary = train_remote.remote(model, run_name, _checked_data_dir(data_dir), epochs, smoke)
+    if not 0 < learning_rate < 1:
+        raise SystemExit(f'learning_rate must be between 0 and 1, got {learning_rate}')
+    if patience < 1:
+        raise SystemExit(f'patience must be at least 1, got {patience}')
+    summary = train_remote.remote(model, run_name, _checked_data_dir(data_dir), epochs, smoke,
+                                  learning_rate, patience)
     if 'error' in summary:
         print(summary['error'])
         raise SystemExit(1)

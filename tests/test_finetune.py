@@ -72,9 +72,11 @@ class FinetuneTests(unittest.TestCase):
         with path.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(row, ensure_ascii=False) + '\n')
 
-    def test_only_tiny_and_base_are_accepted(self):
+    def test_only_tiny_base_and_small_are_accepted(self):
+        self.assertEqual(resolve_model('tiny'), 'openai/whisper-tiny')
         self.assertEqual(resolve_model('base'), 'openai/whisper-base')
-        for bad in ('small', 'openai/whisper-base', ''):
+        self.assertEqual(resolve_model('small'), 'openai/whisper-small')
+        for bad in ('medium', 'openai/whisper-small', ''):
             with self.assertRaises(ValueError):
                 resolve_model(bad)
 

@@ -55,6 +55,12 @@ def files_to_upload(root: Path, data_dir: Path) -> list[tuple[Path, str]]:
     return [(pairs[remote], remote) for remote in sorted(pairs)]
 
 
+def pending_uploads(pairs: list[tuple[Path, str]], remote_sizes: dict[str, int]) -> list[tuple[Path, str]]:
+    """Drop pairs whose remote path already holds a file of the same size."""
+    return [(local, remote) for local, remote in pairs
+            if remote_sizes.get(remote) != local.stat().st_size]
+
+
 def chunked(items: list, size: int):
     """Yield consecutive slices of at most ``size`` items, so uploads can report progress."""
     if size < 1:
