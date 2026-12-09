@@ -13,7 +13,38 @@ try:
 except ImportError as error:  # pragma: no cover - depends on the environment
     raise unittest.SkipTest(f'torch/transformers unavailable: {error}')
 
-from tanglish_asr.whisper_eval import check_output_path, check_references, load_reviews, score_split
+from tanglish_asr.whisper_eval import (MAX_NEW_TOKENS, check_output_path, check_references, generate_texts,
+                                       load_reviews, score_split, token_cap)
+
+EOT = 50257
+PROMPT = [50258, 50287, 50359, 50363]
+
+
+class FakeTokenizer:
+    def convert_tokens_to_ids(self, token):
+        return {'<|endoftext|>': EOT}[token]
+
+    def decode(self, ids, skip_special_tokens=True):
+        return ' '.join(str(i) for i in ids)
+
+
+class FakeProcessor:
+    tokenizer = FakeTokenizer()
+
+
+class LoopingModel(torch.nn.Module):
+    """First clip repeats token 7 until generation stops; second clip says '1 2 3' and ends."""
+
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.zeros(1))
+        self.max_new_tokens = None
+
+    def generate(self, features, language, task, max_new_tokens):
+        self.max_new_tokens = max_new_tokens
+        loop = PROMPT + [7] * max_new_tokens
+        short = PROMPT + [1, 2, 3] + [EOT] * (max_new_tokens - 3)
+        return torch.tensor([loop, short])
 
 REVIEW_FIELDS = ['clip_id', 'audio_path', 'duration_s', 'draft_text', 'corrected_text',
                  'review_status', 'reviewer', 'reviewed_at']
@@ -53,6 +84,35 @@ class ScoreSplitTests(unittest.TestCase):
     def test_hypothesis_count_must_match(self):
         with self.assertRaises(ValueError):
             score_split([record('a', 'naan')], [])
+
+    def test_outputs_that_hit_the_length_cap_are_counted(self):
+        records = [record('a', 'naan'), record('b', 'varen')]
+        self.assertEqual(score_split(records, ['naan', 'varen'], capped=[True, False])['capped_outputs'], 1)
+        self.assertIsNone(score_split(records, ['naan', 'varen'])['capped_outputs'])
+
+
+class LengthCapTests(unittest.TestCase):
+    def test_cap_grows_with_clip_length_and_stops_at_the_model_limit(self):
+        self.assertEqual(token_cap(1.0), 23)
+        self.assertEqual(token_cap(5.0), 75)
+        self.assertEqual(token_cap(60.0), MAX_NEW_TOKENS)
+
+    def test_cap_leaves_room_for_the_fastest_real_speech(self):
+        # The fastest reference across train, dev and test runs at 12.63 tokens per second.
+        for seconds in (0.5, 1.0, 3.0, 10.0, 24.6):
+            self.assertGreaterEqual(token_cap(seconds), 12.63 * seconds)
+
+    def test_a_looping_clip_is_cut_at_its_own_cap_and_flagged(self):
+        model = LoopingModel()
+        texts, capped = generate_texts(model, FakeProcessor(), torch.zeros(2, 80, 3000), [1.0, 5.0])
+        self.assertEqual(model.max_new_tokens, token_cap(5.0))  # one generate call for the batch
+        self.assertEqual(texts[0], ' '.join(['7'] * token_cap(1.0)))
+        self.assertEqual(texts[1], '1 2 3')
+        self.assertEqual(capped, [True, False])
+
+    def test_durations_must_match_the_batch(self):
+        with self.assertRaises(ValueError):
+            generate_texts(LoopingModel(), FakeProcessor(), torch.zeros(2, 80, 3000), [1.0])
 
 
 class LoadReviewsTests(unittest.TestCase):

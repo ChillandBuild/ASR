@@ -55,6 +55,13 @@ class FilesToUploadTests(unittest.TestCase):
         self.assertEqual(pairs['splits/train.jsonl'].resolve(),
                          (self.data_dir / 'train.jsonl').resolve())
 
+    def test_test_split_and_its_audio_are_added_when_present(self):
+        self._write_jsonl('test.jsonl', [{'clip_id': 'c', 'audio_path': 'private_outputs/data/c.wav',
+                                          'text': 'three'}])
+        (self.data_dir / 'test_report.json').write_text('{}\n', encoding='utf-8')
+        remotes = {remote for _, remote in files_to_upload(self.root, Path('private_outputs/splits'))}
+        self.assertTrue({'splits/test.jsonl', 'splits/test_report.json', 'data/c.wav'} <= remotes)
+
     def test_missing_audio_stops_the_upload(self):
         (self.root / 'private_outputs/data/a.wav').unlink()
         with self.assertRaises(FileNotFoundError):

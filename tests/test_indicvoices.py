@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from tanglish_asr.indicvoices import build_splits, filter_rows, load_drafts, split_rows
+from tanglish_asr.indicvoices import add_test_split, build_splits, filter_rows, load_drafts, split_rows
 
 
 def clip(clip_id, speaker, recording, text='naan office-ku varen', issue='none',
@@ -176,6 +176,51 @@ class IndicVoicesTests(unittest.TestCase):
         write_batch(dataset, 'dev', 'dev_001', [clip('v0', 'd0', 'q0'), clip('v1', 's3', 'q1')])
         with self.assertRaisesRegex(ValueError, 'share'):
             build_splits(dataset, self.root / 'private_outputs' / 'splits', self.root, val_source='dev')
+
+    def dev_split(self):
+        dataset = self.dataset(default_clips(), dev_speakers=('d0', 'd1'))
+        write_batch(dataset, 'dev', 'dev_001', [clip('v0', 'd0', 'q0'), clip('v1', 'd1', 'q1')])
+        output = self.root / 'private_outputs' / 'splits'
+        build_splits(dataset, output, self.root, val_source='dev')
+        return dataset, output
+
+    def test_add_test_writes_the_filtered_test_split_beside_train_and_val(self):
+        dataset, output = self.dev_split()
+        before = {name: (output / name).read_bytes() for name in ('train.jsonl', 'val.jsonl')}
+        write_batch(dataset, 'test', 'test_001', [clip('t0', 'e0', 'p0'), clip('t1', 'e1', 'p1'),
+                                                  clip('t2', 'e2', 'p2', issue='cut_end')])
+        report = add_test_split(dataset, output, self.root)
+        rows = [json.loads(line) for line in (output / 'test.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([r['clip_id'] for r in rows], ['t0', 't1'])
+        self.assertTrue((self.root / rows[0]['audio_path']).is_file())
+        self.assertEqual(rows[0]['reference_status'], 'machine_draft')
+        self.assertEqual((report['test_clips'], report['test_excluded']), (2, {'audio_issue': 1}))
+        self.assertEqual(json.loads((output / 'test_report.json').read_text(encoding='utf-8')), report)
+        self.assertEqual(before, {name: (output / name).read_bytes() for name in before})
+
+    def test_add_test_refreshes_the_split_as_more_batches_are_drafted(self):
+        dataset, output = self.dev_split()
+        write_batch(dataset, 'test', 'test_001', [clip('t0', 'e0', 'p0')])
+        add_test_split(dataset, output, self.root)
+        write_batch(dataset, 'test', 'test_002', [clip('t1', 'e1', 'p1')])
+        self.assertEqual(add_test_split(dataset, output, self.root)['test_clips'], 2)
+
+    def test_add_test_refuses_a_speaker_or_recording_shared_with_train_or_val(self):
+        dataset, output = self.dev_split()
+        # s3 is a training speaker; q1 is a validation recording.
+        for shared in (clip('t0', 's3', 'p0'), clip('t0', 'e0', 'q1')):
+            with self.subTest(speaker=shared['speaker'], recording=shared['recording']):
+                write_batch(dataset, 'test', 'test_001', [shared])
+                with self.assertRaisesRegex(ValueError, 'share'):
+                    add_test_split(dataset, output, self.root)
+                self.assertFalse((output / 'test.jsonl').exists())
+
+    def test_add_test_needs_an_existing_split_folder_and_test_drafts(self):
+        dataset, output = self.dev_split()
+        with self.assertRaisesRegex(ValueError, 'test'):
+            add_test_split(dataset, output, self.root)
+        with self.assertRaisesRegex(ValueError, 'train.jsonl'):
+            add_test_split(dataset, self.root / 'private_outputs' / 'missing', self.root)
 
     def test_speaker_also_in_dev_or_test_fails(self):
         dataset = self.dataset(default_clips(), dev_speakers=('s3',))

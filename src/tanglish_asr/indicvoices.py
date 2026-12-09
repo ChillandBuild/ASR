@@ -181,11 +181,65 @@ def _check_speaker_overlap(dataset_dir: Path, rows: list[dict]) -> None:
             raise ValueError(f'{split} candidates share {len(shared)} speaker(s) with the kept training data')
 
 
-def _check_disjoint(train: list[dict], val: list[dict]) -> None:
+def _check_disjoint(train: list[dict], val: list[dict], label: str = 'train and dev') -> None:
     for key in ('speaker_id', 'recording_id'):
         shared = {r[key] for r in train} & {r[key] for r in val}
         if shared:
-            raise ValueError(f'train and dev share {len(shared)} {key} value(s)')
+            raise ValueError(f'{label} share {len(shared)} {key} value(s)')
+
+
+def _jsonl_row(item: dict, root: Path) -> dict:
+    return {'clip_id': item['clip_id'], 'audio_path': _relative(item['audio_file'], root),
+            'text': item['text'], 'duration_s': item['duration_s'],
+            'speaker_id': item['speaker_id'], 'recording_id': item['recording_id'],
+            'reference_status': 'machine_draft'}
+
+
+def _jsonl_text(rows: list[dict], root: Path) -> str:
+    return ''.join(json.dumps(_jsonl_row(r, root), ensure_ascii=False, allow_nan=False) + '\n'
+                   for r in rows)
+
+
+def add_test_split(dataset_dir: Path, split_dir: Path, root: Path) -> dict:
+    """Write test.jsonl and test_report.json into an existing train/val split folder.
+
+    Uses the same filters as training. Refuses a test speaker or recording that is also in the
+    folder's train or val split. Rerunning replaces the test files, so the split can grow as more
+    test batches are drafted; train.jsonl and val.jsonl are never touched.
+    """
+    dataset_dir = Path(dataset_dir).resolve()
+    root = Path(root).resolve()
+    split_dir = Path(split_dir).resolve()
+    private = (root / 'private_outputs').resolve()
+    if split_dir == private or not split_dir.is_relative_to(private):
+        raise ValueError('output_dir must be inside root/private_outputs/')
+    used: list[dict] = []
+    for name in ('train.jsonl', 'val.jsonl'):
+        path = split_dir / name
+        if not path.is_file():
+            raise ValueError(f'{split_dir} has no {name}; build the train/val splits first')
+        with path.open(encoding='utf-8') as stream:
+            used.extend(json.loads(line) for line in stream if line.strip())
+
+    test, excluded = filter_rows(load_drafts(dataset_dir, 'test'))
+    if not test:
+        raise ValueError('No usable test clips; draft at least one test batch first')
+    _check_disjoint(used, test, 'train/val and test')
+    test = sorted(test, key=lambda r: r['clip_id'])
+
+    test_path = split_dir / 'test.jsonl'
+    _write_text(test_path, _jsonl_text(test, root))
+    report = {
+        'test_clips': len(test),
+        'test_excluded': excluded,
+        'test_hours': round(sum(r['duration_s'] for r in test) / 3600, 4),
+        'test_speakers': len({r['speaker_id'] for r in test}),
+        'test_sha256': sha256(test_path),
+        'reference_status': 'machine_draft',
+    }
+    _write_text(split_dir / 'test_report.json',
+                json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n')
+    return report
 
 
 def build_splits(dataset_dir: Path, output_dir: Path, root: Path,
@@ -217,19 +271,11 @@ def build_splits(dataset_dir: Path, output_dir: Path, root: Path,
     train = sorted(train, key=lambda r: r['clip_id'])
     val = sorted(val, key=lambda r: r['clip_id'])
 
-    def jsonl_row(item: dict) -> dict:
-        return {'clip_id': item['clip_id'], 'audio_path': _relative(item['audio_file'], root),
-                'text': item['text'], 'duration_s': item['duration_s'],
-                'speaker_id': item['speaker_id'], 'recording_id': item['recording_id'],
-                'reference_status': 'machine_draft'}
-
     output_dir.mkdir(parents=True)
     train_path = output_dir / 'train.jsonl'
     val_path = output_dir / 'val.jsonl'
-    _write_text(train_path, ''.join(json.dumps(jsonl_row(r), ensure_ascii=False, allow_nan=False) + '\n'
-                                    for r in train))
-    _write_text(val_path, ''.join(json.dumps(jsonl_row(r), ensure_ascii=False, allow_nan=False) + '\n'
-                                  for r in val))
+    _write_text(train_path, _jsonl_text(train, root))
+    _write_text(val_path, _jsonl_text(val, root))
 
     review_rows = [{'clip_id': r['clip_id'], 'audio_path': _relative(r['audio_file'], root),
                     'duration_s': r['duration_s'], 'draft_text': r['text'], 'corrected_text': '',
@@ -273,9 +319,15 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--val_source', choices=VAL_SOURCES, default='holdout',
                         help="'holdout': 10%% of train speakers; 'dev': validate on the dev batches")
+    parser.add_argument('--add_test', action='store_true',
+                        help='write test.jsonl from the drafted test batches into the existing '
+                             '--output_dir split folder (rerun as more batches are drafted)')
     args = parser.parse_args(argv)
-    report = build_splits(args.dataset_dir, args.output_dir, Path.cwd(), args.val_fraction, args.seed,
-                          args.val_source)
+    if args.add_test:
+        report = add_test_split(args.dataset_dir, args.output_dir, Path.cwd())
+    else:
+        report = build_splits(args.dataset_dir, args.output_dir, Path.cwd(), args.val_fraction,
+                              args.seed, args.val_source)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

@@ -14,6 +14,9 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 from transformers import WhisperProcessor
+from transformers.models.whisper.modeling_whisper import (WhisperAttention, WhisperDecoder,
+                                                          WhisperDecoderLayer, WhisperEncoder,
+                                                          WhisperEncoderLayer)
 
 LANGUAGE = 'ta'
 TASK = 'transcribe'
@@ -95,4 +98,41 @@ def prepare_model(model):
     generation.task = TASK
     generation.forced_decoder_ids = None
     generation.suppress_tokens = []
+    return model
+
+
+# SpecAugment: during training only, blank out short stretches of time (10 frames, about 0.1 s)
+# and narrow bands of the 80 mel channels. Whisper reads these from its config at run time.
+SPEC_AUGMENT = {'mask_time_prob': 0.05, 'mask_time_length': 10,
+                'mask_feature_prob': 0.05, 'mask_feature_length': 10}
+
+
+def regularize(model, spec_augment: bool, dropout: float):
+    """Turn SpecAugment on or off and set one dropout rate everywhere in a Whisper model.
+
+    Both act only in training mode; transcription (eval mode) is unaffected. Whisper copies dropout
+    rates into each layer when the model is built, so the layers are updated directly as well as
+    the config, which is what gets saved with the checkpoint.
+
+    Caution: Whisper was pretrained without dropout. Measured on 8 real training clips
+    (2026-12-09), dropout 0.1 raised whisper-tiny's training loss from 4.6 to 10.7, close to
+    random guessing, and a whisper-small smoke run went from 3.4 to 8.6. SpecAugment alone raised
+    it only to 5.2. Prefer SpecAugment with dropout 0.
+    """
+    if not 0 <= dropout < 1:
+        raise ValueError(f'dropout must be in [0, 1), got {dropout}')
+    config = model.config
+    config.apply_spec_augment = bool(spec_augment)
+    if spec_augment:
+        for key, value in SPEC_AUGMENT.items():
+            setattr(config, key, value)
+    config.dropout = config.attention_dropout = config.activation_dropout = dropout
+    for module in model.modules():
+        if isinstance(module, WhisperAttention):
+            module.dropout = dropout
+        elif isinstance(module, (WhisperEncoderLayer, WhisperDecoderLayer)):
+            module.dropout = dropout
+            module.activation_dropout = dropout
+        elif isinstance(module, (WhisperEncoder, WhisperDecoder)):
+            module.dropout = dropout
     return model

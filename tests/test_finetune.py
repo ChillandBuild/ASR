@@ -16,7 +16,7 @@ try:
 except ImportError as error:  # pragma: no cover - depends on the environment
     raise unittest.SkipTest(f'torch/transformers unavailable: {error}')
 
-from tanglish_asr.finetune import Components, TrainConfig, resolve_model, train
+from tanglish_asr.finetune import MODEL_ID, Components, TrainConfig, main, train
 from whisper_stubs import stub_encode, tiny_model, write_split
 
 
@@ -42,20 +42,24 @@ class FinetuneTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def config(self, **overrides):
-        values = dict(model='tiny', root=self.root, data_dir=self.data_dir,
+        values = dict(root=self.root, data_dir=self.data_dir,
                       output_dir=self.out, batch_size=2)
         values.update(overrides)
         return TrainConfig(**values)
 
-    def components(self):
+    def components(self, capped=False):
         def save(path):
             Path(path).mkdir(parents=True, exist_ok=True)
             (Path(path) / 'saved.txt').write_text('saved', encoding='utf-8')
 
+        def transcribe(model, features, durations):
+            self.assertEqual(len(durations), features.shape[0])
+            return ['x'] * len(durations), [capped] * len(durations)
+
         return Components(model=tiny_model(),
                           feature_extractor=WhisperFeatureExtractor(),
                           encode=stub_encode,
-                          transcribe=lambda model, features: ['x'] * features.shape[0],
+                          transcribe=transcribe,
                           save=save)
 
     def metrics(self):
@@ -72,13 +76,34 @@ class FinetuneTests(unittest.TestCase):
         with path.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(row, ensure_ascii=False) + '\n')
 
-    def test_only_tiny_base_and_small_are_accepted(self):
-        self.assertEqual(resolve_model('tiny'), 'openai/whisper-tiny')
-        self.assertEqual(resolve_model('base'), 'openai/whisper-base')
-        self.assertEqual(resolve_model('small'), 'openai/whisper-small')
-        for bad in ('medium', 'openai/whisper-small', ''):
-            with self.assertRaises(ValueError):
-                resolve_model(bad)
+    def test_trainer_is_fixed_to_whisper_small(self):
+        self.assertEqual(MODEL_ID, 'openai/whisper-small')
+        train(self.config(epochs=1), self.components())
+        saved = json.loads((self.out / 'run_config.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved['model_id'], 'openai/whisper-small')
+        self.assertNotIn('model', saved['config'])
+
+    def test_resume_refuses_a_run_started_from_another_model(self):
+        train(self.config(epochs=1), self.components())
+        path = self.out / 'run_config.json'
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        saved['model_id'] = 'openai/whisper-tiny'
+        path.write_text(json.dumps(saved), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'model_id'):
+            train(self.config(epochs=1, resume=True), self.components())
+
+    def test_default_batch_is_4_by_4_for_an_effective_batch_of_16(self):
+        config = TrainConfig(root=self.root, data_dir=self.data_dir, output_dir=self.out)
+        self.assertEqual((config.batch_size, config.grad_accum), (4, 4))
+
+    def test_cli_takes_no_model_option_and_uses_the_default_batch(self):
+        args = ['--data_dir', 'private_outputs/data', '--output_dir', 'private_outputs/runs/cli']
+        with mock.patch('tanglish_asr.finetune.train', return_value={}) as fake:
+            main(args)
+        config = fake.call_args.args[0]
+        self.assertEqual((config.batch_size, config.grad_accum), (4, 4))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main(args + ['--model', 'tiny'])
 
     def test_run_writes_checkpoints_metrics_and_provenance(self):
         train(self.config(epochs=2), self.components())
@@ -120,6 +145,40 @@ class FinetuneTests(unittest.TestCase):
         fresh.model.register_forward_pre_hook(capture_first_forward)
         train(self.config(epochs=2, resume=True), fresh)
         self.assertTrue(all(torch.equal(saved[k], seen[k]) for k in saved))
+
+    def test_regularization_is_applied_to_the_model_and_recorded(self):
+        parts = self.components()
+        train(self.config(epochs=1, spec_augment=True, dropout=0.1), parts)
+        self.assertTrue(parts.model.config.apply_spec_augment)
+        self.assertEqual(parts.model.model.encoder.layers[0].dropout, 0.1)
+        saved = json.loads((self.out / 'run_config.json').read_text(encoding='utf-8'))['config']
+        self.assertEqual((saved['spec_augment'], saved['dropout']), (True, 0.1))
+
+    def test_regularization_is_off_by_default(self):
+        config = TrainConfig(root=self.root, data_dir=self.data_dir, output_dir=self.out)
+        self.assertEqual((config.spec_augment, config.dropout), (False, 0.0))
+
+    def test_resume_refuses_changed_regularization(self):
+        train(self.config(epochs=1), self.components())
+        with self.assertRaisesRegex(ValueError, 'dropout'):
+            train(self.config(epochs=1, dropout=0.1, resume=True), self.components())
+
+    def test_out_of_range_dropout_is_refused_before_anything_is_written(self):
+        with self.assertRaises(ValueError):
+            train(self.config(epochs=1, dropout=1.0), self.components())
+        self.assertFalse(self.out.exists())
+
+    def test_cli_passes_regularization_settings(self):
+        args = ['--data_dir', 'private_outputs/data', '--output_dir', 'private_outputs/runs/cli',
+                '--spec_augment', '--dropout', '0.1']
+        with mock.patch('tanglish_asr.finetune.train', return_value={}) as fake:
+            main(args)
+        config = fake.call_args.args[0]
+        self.assertEqual((config.spec_augment, config.dropout), (True, 0.1))
+
+    def test_each_epoch_counts_validation_outputs_that_hit_the_length_cap(self):
+        train(self.config(epochs=1), self.components(capped=True))
+        self.assertEqual(self.metrics()[0]['capped_outputs'], 2)  # both validation clips
 
     def test_each_epoch_prints_its_metrics_row(self):
         train(self.config(epochs=2), self.components())

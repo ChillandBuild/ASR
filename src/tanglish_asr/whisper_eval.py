@@ -6,8 +6,10 @@ Raw scores compare texts as they are; cleaned scores apply `normalize.cleanup` t
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -20,14 +22,42 @@ from .normalize import cleanup
 from .whisper_data import LANGUAGE, SAMPLE_RATE, TASK, load_processor, load_wav, prepare_model, read_split
 
 MAX_NEW_TOKENS = 440
+# Length cap per clip. The fastest reference across train, dev and test (2026-12-09) runs at
+# 12.63 tokens per second, so 13 tokens per second plus a margin never cuts real speech; it only
+# stops outputs that keep looping after the speech has ended.
+TOKENS_PER_SECOND = 13
+TOKEN_MARGIN = 10
 REVIEW_STATUSES = frozenset({'pending', 'approved', 'rejected'})
 
 
-def generate_texts(model, processor, input_features) -> list[str]:
+def token_cap(duration_s: float) -> int:
+    """Most text tokens a clip of this length may produce."""
+    return min(MAX_NEW_TOKENS, math.ceil(TOKENS_PER_SECOND * duration_s) + TOKEN_MARGIN)
+
+
+def generate_texts(model, processor, input_features, durations) -> tuple[list[str], list[bool]]:
+    """Transcribe a batch; each clip's text is cut at its own length cap.
+
+    Returns the texts and, per clip, whether it reached its cap (a likely loop).
+    Generation runs in fp16 on CUDA, as training does.
+    """
+    if len(durations) != input_features.shape[0]:
+        raise ValueError(f'got {len(durations)} durations for a batch of {input_features.shape[0]}')
     parameter = next(model.parameters())
     features = input_features.to(device=parameter.device, dtype=parameter.dtype)
-    ids = model.generate(features, language=LANGUAGE, task=TASK, max_new_tokens=MAX_NEW_TOKENS)
-    return [text.strip() for text in processor.batch_decode(ids, skip_special_tokens=True)]
+    caps = [token_cap(float(seconds)) for seconds in durations]
+    fp16 = (torch.autocast('cuda', dtype=torch.float16) if parameter.device.type == 'cuda'
+            else contextlib.nullcontext())
+    with fp16:
+        ids = model.generate(features, language=LANGUAGE, task=TASK, max_new_tokens=max(caps))
+    end_of_text = processor.tokenizer.convert_tokens_to_ids('<|endoftext|>')
+    texts, capped = [], []
+    for row, cap in zip(ids.tolist(), caps):
+        # Whisper's special tokens (prompt, end of text, timestamps) all sit at or above end of text.
+        text_ids = [token for token in row if token < end_of_text]
+        capped.append(len(text_ids) >= cap)
+        texts.append(processor.tokenizer.decode(text_ids[:cap], skip_special_tokens=True).strip())
+    return texts, capped
 
 
 def load_reviews(path: Path, records: list[dict]) -> dict[str, str]:
@@ -75,9 +105,12 @@ def _score_block(pairs: list[tuple[str, str]]) -> dict:
                                     for reference, hypothesis in pairs])}
 
 
-def score_split(records: list[dict], hypotheses: list[str], reviews: dict[str, str] | None = None) -> dict:
+def score_split(records: list[dict], hypotheses: list[str], reviews: dict[str, str] | None = None,
+                capped: list[bool] | None = None) -> dict:
     if len(records) != len(hypotheses):
         raise ValueError(f'Expected {len(records)} hypotheses, got {len(hypotheses)}')
+    if capped is not None and len(capped) != len(records):
+        raise ValueError(f'Expected {len(records)} capped flags, got {len(capped)}')
     all_pairs = [(record['text'], hypothesis) for record, hypothesis in zip(records, hypotheses)]
     result = {
         'clips': len(records),
@@ -86,6 +119,7 @@ def score_split(records: list[dict], hypotheses: list[str], reviews: dict[str, s
         'roman_compliant_fraction': (
             sum(script_stats(hypothesis)['roman_compliant'] for hypothesis in hypotheses) / len(hypotheses)
             if hypotheses else 0),
+        'capped_outputs': sum(capped) if capped is not None else None,
     }
     if reviews:
         known = {record['clip_id'] for record in records}
@@ -108,15 +142,20 @@ def check_output_path(root: Path, output: Path) -> None:
         raise ValueError(f'output_json already exists: {target}')
 
 
-def _transcribe(model, processor, records: list[dict], root: Path, batch_size: int) -> list[str]:
+def _transcribe(model, processor, records: list[dict], root: Path,
+                batch_size: int) -> tuple[list[str], list[bool]]:
     hypotheses: list[str] = []
+    capped: list[bool] = []
     for start in range(0, len(records), batch_size):
         batch = records[start:start + batch_size]
         audio = [load_wav(Path(root) / record['audio_path']) for record in batch]
         features = processor.feature_extractor(audio, sampling_rate=SAMPLE_RATE,
                                                return_tensors='pt').input_features
-        hypotheses.extend(generate_texts(model, processor, features))
-    return hypotheses
+        texts, flags = generate_texts(model, processor, features,
+                                      [record['duration_s'] for record in batch])
+        hypotheses.extend(texts)
+        capped.extend(flags)
+    return hypotheses, capped
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -141,16 +180,16 @@ def main(argv: list[str] | None = None) -> None:
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     model.to(device).eval()
     with torch.no_grad():
-        hypotheses = _transcribe(model, processor, records, root, args.batch_size)
+        hypotheses, capped = _transcribe(model, processor, records, root, args.batch_size)
 
-    scores = score_split(records, hypotheses, reviews)
+    scores = score_split(records, hypotheses, reviews, capped)
     payload = {
         'model': args.model,
         'split': str(args.split),
         'split_sha256': split_sha256,
         'scores': scores,
-        'predictions': [{'clip_id': record['clip_id'], 'prediction': hypothesis}
-                        for record, hypothesis in zip(records, hypotheses)],
+        'predictions': [{'clip_id': record['clip_id'], 'prediction': hypothesis, 'capped': flag}
+                        for record, hypothesis, flag in zip(records, hypotheses, capped)],
     }
     output = args.output_json
     output.parent.mkdir(parents=True, exist_ok=True)

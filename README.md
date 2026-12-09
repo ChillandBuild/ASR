@@ -50,55 +50,48 @@ Rules the code enforces: output must go inside `private_outputs/`, a run never o
 and accuracy is scored only after a human has reviewed the reference transcripts
 (`private_outputs/<run>/reference_review.csv`).
 
-## Fine-tuning Whisper tiny, base and small
+## Fine-tuning Whisper small
 
-Commands below are for Windows PowerShell, run from the repo root. Outputs go under `private_outputs/`.
-Each command is one line; do not use `\` line continuations.
+The trainer fine-tunes `openai/whisper-small` only, on a Modal T4 GPU, writing runs to the `tanglish-asr`
+volume. Defaults: batch 4 with 4 accumulation steps (an effective batch of 16), learning rate 1e-5,
+early stopping on validation WER (patience 3).
+
+Commands below are for Windows PowerShell, run from the repo root. Building splits runs locally (no GPU
+needed); training and scoring run on Modal. Each command is one line; do not use `\` line continuations.
 
 ```powershell
 $env:PYTHONUTF8 = "1"
 
-# 1. Build speaker-separated splits (writes private_outputs/finetune_data_v1/)
-.venv\Scripts\python.exe -m tanglish_asr.indicvoices --dataset_dir "<IndicVoices dataset folder>" --output_dir private_outputs/finetune_data_v1
+# 1. Build speaker-separated splits: train from the train folder, validate on the dev folder
+.venv\Scripts\python.exe -m tanglish_asr.indicvoices --dataset_dir "<IndicVoices dataset folder>" --output_dir private_outputs/finetune_data_v2 --val_source dev
 
-# 2. Local smoke test on CPU (one epoch, 64 train and 16 validation clips)
-.venv\Scripts\python.exe -m tanglish_asr.finetune --model tiny --data_dir private_outputs/finetune_data_v1 --output_dir private_outputs/runs/local_smoke --epochs 1 --max_train_samples 64 --max_val_samples 16
+# 2. Add the held-out test split from the drafted test batches (rerun as more test batches are drafted)
+.venv\Scripts\python.exe -m tanglish_asr.indicvoices --dataset_dir "<IndicVoices dataset folder>" --output_dir private_outputs/finetune_data_v2 --add_test
 
-# 2b. Whisper small on a local 8 GB GPU: batch 4 x 4 accumulation steps keeps the effective batch at 16.
-#     On Windows, set NVIDIA Control Panel > Manage 3D Settings > CUDA - Sysmem Fallback Policy to
-#     "Prefer No Sysmem Fallback" for this python.exe, so running out of GPU memory fails instead of crawling.
-#     If it stops, rerun the same command with --resume.
-.venv\Scripts\python.exe -m tanglish_asr.finetune --model small --data_dir private_outputs/finetune_data_v2 --output_dir private_outputs/runs/small_local_smoke --epochs 1 --batch_size 4 --grad_accum 4 --max_train_samples 64 --max_val_samples 16 --num_workers 2
-.venv\Scripts\python.exe -m tanglish_asr.finetune --model small --data_dir private_outputs/finetune_data_v2 --output_dir private_outputs/runs/small_v2_local --epochs 10 --batch_size 4 --grad_accum 4 --learning_rate 1e-5 --patience 3 --num_workers 2
-
-# 3. Baseline score of the untuned model on the validation split
-.venv\Scripts\python.exe -m tanglish_asr.whisper_eval --model openai/whisper-tiny --split private_outputs/finetune_data_v1/val.jsonl --review_csv private_outputs/finetune_data_v1/val_review.csv --output_json private_outputs/baseline/tiny_val.json
-
-# 4. Upload the splits and the audio they reference to the Modal volume.
+# 3. Upload the splits and the audio they reference (files already on the volume are skipped).
 #    Needs the project owner's explicit approval first (see CONTRIBUTING.md); this uploads the user's audio.
-.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::upload --data-dir private_outputs/finetune_data_v1
+.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::upload --data-dir private_outputs/finetune_data_v2
 
-# 5. GPU smoke test on Modal (T4): 2 epochs, 64 train and 16 validation clips
-.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::main --model tiny --run-name tiny_gpu_smoke --smoke
+# 4. GPU smoke test (2 epochs, 64 train and 16 validation clips), then the full run
+.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::main --run-name small_gpu_smoke --smoke
+.venv\Scripts\python.exe -m modal run --detach experiments/modal_finetune.py::main --run-name small_v2 --epochs 10
 
-# 6. Full runs on Modal, detached so they keep going after the terminal closes
-.venv\Scripts\python.exe -m modal run --detach experiments/modal_finetune.py::main --model tiny --run-name tiny_v1
-.venv\Scripts\python.exe -m modal run --detach experiments/modal_finetune.py::main --model base --run-name base_v1
+# 5. Score the best checkpoint on the held-out test split, plus the untuned model as a baseline.
+#    Results go to eval/<name>.json on the volume. Report the "cleaned" scores: test drafts are fully
+#    capitalised and punctuated, unlike the training text.
+.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::evaluate --model private_outputs/runs/small_v2/best_model --name small_v2_test
+.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::evaluate --model openai/whisper-small --name small_untuned_test
 
-# 7. Download only what scoring needs from a finished run (training_state.pt is large; skip it)
-.venv\Scripts\python.exe -m modal volume get tanglish-asr runs/tiny_v1/best_model private_outputs/downloaded/tiny_v1/best_model
-.venv\Scripts\python.exe -m modal volume get tanglish-asr runs/tiny_v1/metrics.jsonl private_outputs/downloaded/tiny_v1/metrics.jsonl
-.venv\Scripts\python.exe -m modal volume get tanglish-asr runs/tiny_v1/run_config.json private_outputs/downloaded/tiny_v1/run_config.json
-
-# 8. Final scoring of the downloaded best checkpoint
-.venv\Scripts\python.exe -m tanglish_asr.whisper_eval --model private_outputs/downloaded/tiny_v1/best_model --split private_outputs/finetune_data_v1/val.jsonl --review_csv private_outputs/finetune_data_v1/val_review.csv --output_json private_outputs/final/tiny_v1_val.json
+# 6. Download results (training_state.pt is large; skip it)
+.venv\Scripts\python.exe -m modal volume get tanglish-asr runs/small_v2/metrics.jsonl private_outputs/downloaded/small_v2/metrics.jsonl
+.venv\Scripts\python.exe -m modal volume get tanglish-asr eval/small_v2_test.json private_outputs/eval/small_v2_test.json
 ```
 
 Notes on runs:
 
-- `--detach` keeps a Modal run going after your terminal closes. Without `--detach`, closing the terminal stops the run.
-- Rerunning a run name resumes that run; this is the Modal behaviour. Locally, pass `--resume` to continue an
-  existing output folder (without it, an existing folder is refused).
+- Keep the terminal that started a run open until it finishes, even with `--detach`: on Windows, killing
+  the `modal run` process has cancelled runs.
+- Rerunning a run name resumes that run from its last finished epoch.
 - Epochs is part of a run's identity. A longer training needs a NEW run name. Rerunning a finished run returns
   immediately without training.
 - Each finished epoch prints one JSON progress line, visible in `modal run` output and in `modal app logs`.

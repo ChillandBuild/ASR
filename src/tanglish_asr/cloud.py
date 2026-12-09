@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 SPLIT_FILES = ('train.jsonl', 'val.jsonl', 'split_report.json')
+TEST_FILES = ('test.jsonl', 'test_report.json')  # uploaded too once `--add_test` has written them
 REMOTE_PREFIX = 'private_outputs/'
 
 
@@ -37,13 +38,14 @@ def files_to_upload(root: Path, data_dir: Path) -> list[tuple[Path, str]]:
     split_dir = (root / data_dir).resolve()
     pairs: dict[str, Path] = {}
 
-    for name in SPLIT_FILES:
+    has_test = (split_dir / 'test.jsonl').is_file()
+    for name in SPLIT_FILES + (TEST_FILES if has_test else ()):
         local = split_dir / name
         if not local.is_file():
             raise FileNotFoundError(f'missing split file: {local}')
         pairs[_remote(private, local)] = local
 
-    for name in ('train.jsonl', 'val.jsonl'):
+    for name in ('train.jsonl', 'val.jsonl') + (('test.jsonl',) if has_test else ()):
         for row in _rows(split_dir / name):
             audio = (root / row['audio_path']).resolve()
             if not audio.is_relative_to(private):

@@ -14,9 +14,66 @@ try:
 except ImportError as error:  # pragma: no cover - depends on the environment
     raise unittest.SkipTest(f'torch/transformers unavailable: {error}')
 
+from transformers.models.whisper.modeling_whisper import WhisperAttention
+
 from tanglish_asr.whisper_data import (MAX_LABEL_TOKENS, START_TOKEN, SpeechDataset, collate,
-                                       load_wav, prepare_model, read_split)
+                                       load_wav, prepare_model, read_split, regularize)
 from whisper_stubs import stub_encode, tiny_model, write_split, write_wav
+
+
+class RegularizeTests(unittest.TestCase):
+    def setUp(self):
+        torch.manual_seed(0)
+        self.model = prepare_model(tiny_model())
+        self.features = torch.randn(2, 80, 3000) + 5  # no zeros, so masked spots are visible
+
+    def logits(self):
+        labels = torch.tensor([[50287, 50359, 50363, 100, 50257]] * 2)
+        return self.model(input_features=self.features.clone(), labels=labels).logits
+
+    def test_dropout_reaches_every_layer(self):
+        regularize(self.model, spec_augment=False, dropout=0.1)
+        attention = [m for m in self.model.modules() if isinstance(m, WhisperAttention)]
+        self.assertTrue(attention)
+        self.assertTrue(all(m.dropout == 0.1 for m in attention))
+        for stack in (self.model.model.encoder, self.model.model.decoder):
+            self.assertEqual(stack.dropout, 0.1)
+            self.assertTrue(all((layer.dropout, layer.activation_dropout) == (0.1, 0.1)
+                                for layer in stack.layers))
+        self.assertEqual((self.model.config.dropout, self.model.config.attention_dropout,
+                          self.model.config.activation_dropout), (0.1, 0.1, 0.1))
+
+    def test_dropout_changes_outputs_in_training_but_not_when_transcribing(self):
+        regularize(self.model, spec_augment=False, dropout=0.1)
+        self.model.train()
+        self.assertFalse(torch.equal(self.logits(), self.logits()))
+        self.model.eval()
+        self.assertTrue(torch.equal(self.logits(), self.logits()))
+
+    def test_without_regularization_training_outputs_repeat_exactly(self):
+        regularize(self.model, spec_augment=False, dropout=0.0)
+        self.model.train()
+        self.assertTrue(torch.equal(self.logits(), self.logits()))
+
+    def test_spec_augment_masks_audio_only_in_training(self):
+        regularize(self.model, spec_augment=True, dropout=0.0)
+        self.model.train()
+        masked = self.model.model._mask_input_features(self.features.clone())
+        self.assertGreater(int((masked == 0).sum()), 0)
+        self.model.eval()
+        self.assertTrue(torch.equal(self.model.model._mask_input_features(self.features.clone()),
+                                    self.features))
+
+    def test_spec_augment_off_leaves_audio_untouched(self):
+        regularize(self.model, spec_augment=False, dropout=0.0)
+        self.model.train()
+        self.assertTrue(torch.equal(self.model.model._mask_input_features(self.features.clone()),
+                                    self.features))
+
+    def test_dropout_outside_zero_to_one_is_refused(self):
+        for bad in (-0.1, 1.0):
+            with self.assertRaises(ValueError):
+                regularize(self.model, spec_augment=False, dropout=bad)
 
 
 class WhisperDataTests(unittest.TestCase):

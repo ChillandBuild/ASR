@@ -1,9 +1,10 @@
-"""Run Whisper tiny/base fine-tuning on a Modal T4 GPU, writing runs to the `tanglish-asr` volume.
+"""Run Whisper small fine-tuning on a Modal T4 GPU, writing runs to the `tanglish-asr` volume.
 
 Usage (run from the repo root; uploading audio needs the project owner's approval):
-    modal run experiments/modal_finetune.py::upload --data-dir private_outputs/finetune_data_v1
-    modal run experiments/modal_finetune.py::main --model tiny --run-name tiny-smoke --smoke
-    modal run experiments/modal_finetune.py::main --model tiny --run-name tiny-v1
+    modal run experiments/modal_finetune.py::upload --data-dir private_outputs/finetune_data_v2
+    modal run experiments/modal_finetune.py::main --run-name small-smoke --smoke
+    modal run experiments/modal_finetune.py::main --run-name small-v1
+    modal run experiments/modal_finetune.py::evaluate --model private_outputs/runs/small-v1/best_model --name small-v1-test
 """
 import json
 import re
@@ -16,6 +17,7 @@ from tanglish_asr.cloud import chunked, files_to_upload, pending_uploads, remote
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REMOTE_ROOT = Path('/root/asr')
 RUN_NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
+HUB_PREFIX = 'openai/whisper-'  # an untuned Hub model, scored as a baseline
 UPLOAD_CHUNK_FILES = 250
 
 app = modal.App('tanglish-whisper-finetune')
@@ -29,8 +31,8 @@ image = (
 
 @app.function(image=image, gpu='T4', cpu=4, timeout=6 * 3600, retries=modal.Retries(max_retries=3),
               volumes={str(REMOTE_ROOT / 'private_outputs'): volume})
-def train_remote(model: str, run_name: str, data_dir: str, epochs: int, smoke: bool,
-                 learning_rate: float, patience: int) -> dict:
+def train_remote(run_name: str, data_dir: str, epochs: int, smoke: bool,
+                 learning_rate: float, patience: int, spec_augment: bool, dropout: float) -> dict:
     from tanglish_asr.finetune import TrainConfig, train
 
     if smoke:
@@ -38,13 +40,14 @@ def train_remote(model: str, run_name: str, data_dir: str, epochs: int, smoke: b
     else:
         max_train, max_val = None, None
     config = TrainConfig(
-        model=model,
         root=REMOTE_ROOT,
         data_dir=REMOTE_ROOT / data_dir,
         output_dir=Path('private_outputs/runs') / run_name,
         epochs=epochs,
         learning_rate=learning_rate,
         patience=patience,
+        spec_augment=spec_augment,
+        dropout=dropout,
         num_workers=4,
         max_train_samples=max_train,
         max_val_samples=max_val,
@@ -62,6 +65,22 @@ def train_remote(model: str, run_name: str, data_dir: str, epochs: int, smoke: b
     return summary
 
 
+@app.function(image=image, gpu='T4', cpu=4, timeout=2 * 3600,
+              volumes={str(REMOTE_ROOT / 'private_outputs'): volume})
+def evaluate_remote(model: str, split: str, output_json: str, batch_size: int) -> dict:
+    from tanglish_asr import whisper_eval
+
+    model_arg = model if model.startswith(HUB_PREFIX) else str(REMOTE_ROOT / model)
+    try:
+        whisper_eval.main(['--model', model_arg, '--split', str(REMOTE_ROOT / split),
+                           '--output_json', str(REMOTE_ROOT / output_json),
+                           '--root', str(REMOTE_ROOT), '--batch_size', str(batch_size)])
+    except (ValueError, FileNotFoundError) as error:
+        return {'error': f'{type(error).__name__}: {error}'}
+    volume.commit()
+    return json.loads((REMOTE_ROOT / output_json).read_text(encoding='utf-8'))['scores']
+
+
 def _checked_data_dir(data_dir: str) -> str:
     try:
         return remote_data_dir(data_dir)
@@ -70,7 +89,7 @@ def _checked_data_dir(data_dir: str) -> str:
 
 
 @app.local_entrypoint()
-def upload(data_dir: str = 'private_outputs/finetune_data_v1') -> None:
+def upload(data_dir: str = 'private_outputs/finetune_data_v2') -> None:
     wanted = files_to_upload(REPO_ROOT, Path(_checked_data_dir(data_dir)))
     remote_sizes = {entry.path.lstrip('/'): entry.size
                     for entry in volume.listdir('/', recursive=True)
@@ -93,23 +112,44 @@ def upload(data_dir: str = 'private_outputs/finetune_data_v1') -> None:
 
 
 @app.local_entrypoint()
-def main(model: str, run_name: str, data_dir: str = 'private_outputs/finetune_data_v1',
-         epochs: int = 8, smoke: bool = False, learning_rate: float = 1e-5, patience: int = 3) -> None:
-    from tanglish_asr.finetune import MODELS
-
+def main(run_name: str, data_dir: str = 'private_outputs/finetune_data_v2',
+         epochs: int = 8, smoke: bool = False, learning_rate: float = 1e-5, patience: int = 3,
+         spec_augment: bool = False, dropout: float = 0.0) -> None:
     if not RUN_NAME_PATTERN.fullmatch(run_name):
         raise SystemExit(f'run_name must match [A-Za-z0-9][A-Za-z0-9_-]*, got {run_name!r}')
-    if model not in MODELS:
-        raise SystemExit(f'model must be one of {sorted(MODELS)}, got {model!r}')
     if epochs < 1:
         raise SystemExit(f'epochs must be at least 1, got {epochs}')
     if not 0 < learning_rate < 1:
         raise SystemExit(f'learning_rate must be between 0 and 1, got {learning_rate}')
     if patience < 1:
         raise SystemExit(f'patience must be at least 1, got {patience}')
-    summary = train_remote.remote(model, run_name, _checked_data_dir(data_dir), epochs, smoke,
-                                  learning_rate, patience)
+    if not 0 <= dropout < 1:
+        raise SystemExit(f'dropout must be in [0, 1), got {dropout}')
+    summary = train_remote.remote(run_name, _checked_data_dir(data_dir), epochs, smoke,
+                                  learning_rate, patience, spec_augment, dropout)
     if 'error' in summary:
         print(summary['error'])
         raise SystemExit(1)
     print(json.dumps(summary, allow_nan=False))
+
+
+@app.local_entrypoint()
+def evaluate(model: str, name: str, split: str = 'private_outputs/finetune_data_v2/test.jsonl',
+             batch_size: int = 16) -> None:
+    """Score a model on a split; results go to private_outputs/eval/<name>.json on the volume.
+
+    model: a folder on the volume (private_outputs/runs/<run>/best_model) or an untuned
+    openai/whisper-* Hub ID for a baseline.
+    """
+    if not RUN_NAME_PATTERN.fullmatch(name):
+        raise SystemExit(f'name must match [A-Za-z0-9][A-Za-z0-9_-]*, got {name!r}')
+    if batch_size < 1:
+        raise SystemExit(f'batch_size must be at least 1, got {batch_size}')
+    if not model.startswith(HUB_PREFIX):
+        model = _checked_data_dir(model)
+    scores = evaluate_remote.remote(model, _checked_data_dir(split), f'private_outputs/eval/{name}.json',
+                                    batch_size)
+    if 'error' in scores:
+        print(scores['error'])
+        raise SystemExit(1)
+    print(json.dumps(scores, indent=2, allow_nan=False))

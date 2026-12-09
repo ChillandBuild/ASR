@@ -1,4 +1,7 @@
-"""Resumable full fine-tuning of Whisper tiny/base/small on Tanglish splits.
+"""Resumable full fine-tuning of Whisper small on Tanglish splits.
+
+Runs on a Modal T4 (see experiments/modal_finetune.py). The defaults, batch 4 x 4 accumulation steps
+(an effective batch of 16), fit whisper-small in the T4's 16 GB.
 
 Each completed epoch commits in this order: best checkpoint (when WER improves), metrics line,
 then `last/training_state.pt` written through a temporary file. The state file is the commit
@@ -25,34 +28,29 @@ from transformers import WhisperForConditionalGeneration, get_linear_schedule_wi
 from .common import sha256
 from .evaluate import score_pairs
 from .normalize import cleanup
-from .whisper_data import SpeechDataset, collate, load_processor, prepare_model, read_split
+from .whisper_data import SpeechDataset, collate, load_processor, prepare_model, read_split, regularize
 from .whisper_eval import generate_texts
 
-MODELS = {'tiny': 'openai/whisper-tiny', 'base': 'openai/whisper-base',
-          'small': 'openai/whisper-small'}
-RESUME_KEYS = ('model', 'train_sha256', 'val_sha256', 'batch_size', 'grad_accum', 'learning_rate', 'seed')
+MODEL_ID = 'openai/whisper-small'
+RESUME_KEYS = ('model_id', 'train_sha256', 'val_sha256', 'batch_size', 'grad_accum', 'learning_rate',
+               'seed')
 MAX_GRAD_NORM = 1.0
-
-
-def resolve_model(name: str) -> str:
-    if name not in MODELS:
-        raise ValueError(f'model must be one of {sorted(MODELS)}, got {name!r}')
-    return MODELS[name]
 
 
 @dataclass
 class TrainConfig:
-    model: str
     root: Path
     data_dir: Path
     output_dir: Path
     epochs: int = 8
-    batch_size: int = 16
-    grad_accum: int = 1
+    batch_size: int = 4
+    grad_accum: int = 4
     learning_rate: float = 1e-5
     weight_decay: float = 0.01
     warmup_fraction: float = 0.1
     patience: int = 3
+    spec_augment: bool = False
+    dropout: float = 0.0
     seed: int = 42
     num_workers: int = 0
     max_train_samples: int | None = None
@@ -65,7 +63,8 @@ class Components:
     model: Any
     feature_extractor: Any
     encode: Callable[[str], list[int]]
-    transcribe: Callable[[Any, torch.Tensor], list[str]]
+    # (model, input_features, clip durations in seconds) -> (texts, reached-length-cap flags)
+    transcribe: Callable[[Any, torch.Tensor, list[float]], tuple[list[str], list[bool]]]
     save: Callable[[Path], None]
 
 
@@ -81,7 +80,8 @@ def load_components(model_id: str) -> Components:
         model=model,
         feature_extractor=processor.feature_extractor,
         encode=lambda text: processor.tokenizer(text).input_ids,
-        transcribe=lambda network, features: generate_texts(network, processor, features),
+        transcribe=lambda network, features, durations: generate_texts(network, processor, features,
+                                                                       durations),
         save=save,
     )
 
@@ -108,11 +108,12 @@ def _write_json_file(path: Path, value: dict) -> None:
 
 
 def _identity(config: TrainConfig, train_sha: str, val_sha: str) -> dict:
-    return {'model': config.model, 'train_sha256': train_sha, 'val_sha256': val_sha,
+    return {'model_id': MODEL_ID, 'train_sha256': train_sha, 'val_sha256': val_sha,
             'batch_size': config.batch_size, 'grad_accum': config.grad_accum,
             'learning_rate': config.learning_rate, 'seed': config.seed,
             'epochs': config.epochs, 'warmup_fraction': config.warmup_fraction,
             'weight_decay': config.weight_decay,
+            'spec_augment': config.spec_augment, 'dropout': config.dropout,
             'max_train_samples': config.max_train_samples,
             'max_val_samples': config.max_val_samples}
 
@@ -235,10 +236,11 @@ def _train_epoch(model, loader, optimizer, scheduler, scaler, device, grad_accum
     return sum(losses) / len(losses)
 
 
-def _validate(model, loader, transcribe, records, device, epoch) -> tuple[float, float, float]:
+def _validate(model, loader, transcribe, records, device, epoch) -> tuple[float, float, float, int]:
     model.eval()
     losses: list[float] = []
     pairs: list[tuple[str, str]] = []
+    capped = 0
     offset = 0
     with torch.no_grad():
         for batch in loader:
@@ -250,12 +252,16 @@ def _validate(model, loader, transcribe, records, device, epoch) -> tuple[float,
             if not math.isfinite(value):
                 raise RuntimeError(f'non-finite validation loss {value} at epoch {epoch}')
             losses.append(value)
-            hypotheses = transcribe(model, features)
-            for index, hypothesis in enumerate(hypotheses):
-                pairs.append((cleanup(records[offset + index]['text']), cleanup(hypothesis)))
+            batch_records = records[offset:offset + features.shape[0]]
+            hypotheses, flags = transcribe(model, features, [r['duration_s'] for r in batch_records])
+            if len(hypotheses) != len(batch_records):
+                raise RuntimeError(f'expected {len(batch_records)} transcripts, got {len(hypotheses)}')
+            for record, hypothesis in zip(batch_records, hypotheses):
+                pairs.append((cleanup(record['text']), cleanup(hypothesis)))
+            capped += sum(flags)
             offset += len(hypotheses)
     scores = score_pairs(pairs)
-    return sum(losses) / len(losses), scores['wer'], scores['cer']
+    return sum(losses) / len(losses), scores['wer'], scores['cer'], capped
 
 
 def _load_records(path: Path, limit: int | None) -> list[dict]:
@@ -265,9 +271,10 @@ def _load_records(path: Path, limit: int | None) -> list[dict]:
 
 def train(config: TrainConfig, components: Components | None = None,
           on_checkpoint: Callable[[], None] = lambda: None) -> dict:
-    model_id = resolve_model(config.model)
     if config.epochs < 1:
         raise ValueError('epochs must be at least 1')
+    if not 0 <= config.dropout < 1:
+        raise ValueError(f'dropout must be in [0, 1), got {config.dropout}')
     root = Path(config.root).resolve()
     out = _output_dir(config, root)
     if out.exists() and not config.resume:
@@ -282,9 +289,9 @@ def train(config: TrainConfig, components: Components | None = None,
         _check_identity(out, identity)
 
     if components is None:
-        components = load_components(model_id)
+        components = load_components(MODEL_ID)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    model = prepare_model(components.model).to(device)
+    model = regularize(prepare_model(components.model), config.spec_augment, config.dropout).to(device)
 
     train_records = _load_records(train_path, config.max_train_samples)
     val_records = _load_records(val_path, config.max_val_samples)
@@ -313,7 +320,7 @@ def train(config: TrainConfig, components: Components | None = None,
         (out / 'last').mkdir(exist_ok=True)
         _write_json_file(out / 'run_config.json', {
             'config': _config_record(config),
-            'model_id': model_id,
+            'model_id': MODEL_ID,
             'model_commit': getattr(model.config, '_commit_hash', None),
             'train_sha256': identity['train_sha256'],
             'val_sha256': identity['val_sha256'],
@@ -343,7 +350,7 @@ def train(config: TrainConfig, components: Components | None = None,
         train_loss = _train_epoch(model, train_loader, optimizer, scheduler, scaler, device,
                                   config.grad_accum, epoch)
         learning_rate = scheduler.get_last_lr()[0]
-        val_loss, val_wer, val_cer = _validate(model, val_loader, components.transcribe,
+        val_loss, val_wer, val_cer, capped = _validate(model, val_loader, components.transcribe,
                                                val_records, device, epoch)
         if val_wer < best_wer:
             best_wer, best_epoch, stale = val_wer, epoch, 0
@@ -353,7 +360,8 @@ def train(config: TrainConfig, components: Components | None = None,
         finished = epoch >= config.epochs or stale >= config.patience
 
         row = {'epoch': epoch, 'train_loss': train_loss, 'val_loss': val_loss,
-               'val_wer': val_wer, 'val_cer': val_cer, 'learning_rate': learning_rate,
+               'val_wer': val_wer, 'val_cer': val_cer, 'capped_outputs': capped,
+               'learning_rate': learning_rate,
                'seconds': round(time.monotonic() - started, 3)}
         line = json.dumps(row, ensure_ascii=False, allow_nan=False)
         with (out / 'metrics.jsonl').open('a', encoding='utf-8') as stream:
@@ -383,18 +391,23 @@ def train(config: TrainConfig, components: Components | None = None,
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description='Resumable Whisper tiny/base/small fine-tuning.')
-    parser.add_argument('--model', required=True, choices=sorted(MODELS))
+    parser = argparse.ArgumentParser(description='Resumable Whisper small fine-tuning.')
     parser.add_argument('--data_dir', required=True, type=Path)
     parser.add_argument('--output_dir', required=True, type=Path,
                         help='Must be inside private_outputs/ under the current directory')
     parser.add_argument('--epochs', type=int, default=8)
-    parser.add_argument('--batch_size', type=int, default=16)
-    parser.add_argument('--grad_accum', type=int, default=1)
+    parser.add_argument('--batch_size', type=int, default=4)
+    parser.add_argument('--grad_accum', type=int, default=4)
     parser.add_argument('--learning_rate', type=float, default=1e-5)
     parser.add_argument('--weight_decay', type=float, default=0.01)
     parser.add_argument('--warmup_fraction', type=float, default=0.1)
     parser.add_argument('--patience', type=int, default=3)
+    parser.add_argument('--spec_augment', action='store_true',
+                        help='randomly mask short time spans and mel bands of the training audio')
+    parser.add_argument('--dropout', type=float, default=0.0,
+                        help='dropout rate for every layer during training, in [0, 1). Whisper was '
+                             'pretrained without dropout and 0.1 badly hurt it; keep 0 unless '
+                             'testing a small value')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--num_workers', type=int, default=0)
     parser.add_argument('--max_train_samples', type=int, default=None)
@@ -403,10 +416,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     config = TrainConfig(
-        model=args.model, root=Path.cwd(), data_dir=args.data_dir, output_dir=args.output_dir,
+        root=Path.cwd(), data_dir=args.data_dir, output_dir=args.output_dir,
         epochs=args.epochs, batch_size=args.batch_size, grad_accum=args.grad_accum,
         learning_rate=args.learning_rate, weight_decay=args.weight_decay,
-        warmup_fraction=args.warmup_fraction, patience=args.patience, seed=args.seed,
+        warmup_fraction=args.warmup_fraction, patience=args.patience,
+        spec_augment=args.spec_augment, dropout=args.dropout, seed=args.seed,
         num_workers=args.num_workers, max_train_samples=args.max_train_samples,
         max_val_samples=args.max_val_samples, resume=args.resume)
     print(json.dumps(train(config), allow_nan=False), flush=True)
