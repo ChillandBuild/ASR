@@ -49,13 +49,15 @@ def generate_texts(model, processor, input_features, durations) -> tuple[list[st
     fp16 = (torch.autocast('cuda', dtype=torch.float16) if parameter.device.type == 'cuda'
             else contextlib.nullcontext())
     with fp16:
-        ids = model.generate(features, language=LANGUAGE, task=TASK, max_new_tokens=max(caps))
+        # One token past the largest cap, so a clip that ends exactly at its cap is told apart
+        # from one that keeps going.
+        ids = model.generate(features, language=LANGUAGE, task=TASK, max_new_tokens=max(caps) + 1)
     end_of_text = processor.tokenizer.convert_tokens_to_ids('<|endoftext|>')
     texts, capped = [], []
     for row, cap in zip(ids.tolist(), caps):
         # Whisper's special tokens (prompt, end of text, timestamps) all sit at or above end of text.
         text_ids = [token for token in row if token < end_of_text]
-        capped.append(len(text_ids) >= cap)
+        capped.append(len(text_ids) > cap)
         texts.append(processor.tokenizer.decode(text_ids[:cap], skip_special_tokens=True).strip())
     return texts, capped
 

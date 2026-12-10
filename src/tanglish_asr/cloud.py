@@ -58,9 +58,14 @@ def files_to_upload(root: Path, data_dir: Path) -> list[tuple[Path, str]]:
 
 
 def pending_uploads(pairs: list[tuple[Path, str]], remote_sizes: dict[str, int]) -> list[tuple[Path, str]]:
-    """Drop pairs whose remote path already holds a file of the same size."""
+    """Drop audio whose remote path already holds a file of the same size.
+
+    Split and report files are always sent: they are small, and a corrected transcript of the
+    same length keeps the file's size, so a size check would silently keep the old one.
+    """
+    always = set(SPLIT_FILES + TEST_FILES)
     return [(local, remote) for local, remote in pairs
-            if remote_sizes.get(remote) != local.stat().st_size]
+            if Path(remote).name in always or remote_sizes.get(remote) != local.stat().st_size]
 
 
 def chunked(items: list, size: int):

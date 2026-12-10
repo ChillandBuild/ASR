@@ -14,12 +14,14 @@ import contextlib
 import json
 import math
 import os
+import random
 import shutil
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
 import torch
 import transformers
 from torch.utils.data import DataLoader
@@ -32,9 +34,20 @@ from .whisper_data import SpeechDataset, collate, load_processor, prepare_model,
 from .whisper_eval import generate_texts
 
 MODEL_ID = 'openai/whisper-small'
-RESUME_KEYS = ('model_id', 'train_sha256', 'val_sha256', 'batch_size', 'grad_accum', 'learning_rate',
-               'seed')
+# Exact Hub snapshot of the base model (commit of 2024-02-29), so every run starts from the same weights
+# and tokenizer even if the Hub repo changes. Part of the resume identity.
+MODEL_REVISION = '973afd24965f72e36ca33b3055d56a652f456b4d'
 MAX_GRAD_NORM = 1.0
+
+
+def accumulation_divisor(step: int, total: int, grad_accum: int) -> int:
+    """How many batches share the optimizer update that batch `step` (1-based) belongs to.
+
+    Every update averages over its own group: the last group of an epoch can be shorter than
+    grad_accum, and dividing it by grad_accum would make that update too weak.
+    """
+    full_groups_end = total - total % grad_accum
+    return grad_accum if step <= full_groups_end else total - full_groups_end
 
 
 @dataclass
@@ -69,8 +82,8 @@ class Components:
 
 
 def load_components(model_id: str) -> Components:
-    model = WhisperForConditionalGeneration.from_pretrained(model_id)
-    processor = load_processor(model_id)
+    model = WhisperForConditionalGeneration.from_pretrained(model_id, revision=MODEL_REVISION)
+    processor = load_processor(model_id, revision=MODEL_REVISION)
 
     def save(path: Path) -> None:
         model.save_pretrained(path)
@@ -108,7 +121,8 @@ def _write_json_file(path: Path, value: dict) -> None:
 
 
 def _identity(config: TrainConfig, train_sha: str, val_sha: str) -> dict:
-    return {'model_id': MODEL_ID, 'train_sha256': train_sha, 'val_sha256': val_sha,
+    return {'model_id': MODEL_ID, 'model_revision': MODEL_REVISION,
+            'train_sha256': train_sha, 'val_sha256': val_sha,
             'batch_size': config.batch_size, 'grad_accum': config.grad_accum,
             'learning_rate': config.learning_rate, 'seed': config.seed,
             'epochs': config.epochs, 'warmup_fraction': config.warmup_fraction,
@@ -217,7 +231,7 @@ def _train_epoch(model, loader, optimizer, scheduler, scaler, device, grad_accum
         if not math.isfinite(value):
             raise RuntimeError(f'non-finite training loss {value} at epoch {epoch}, batch {step}')
         losses.append(value)
-        scaled = loss / grad_accum
+        scaled = loss / accumulation_divisor(step, total, grad_accum)
         if scaler is not None:
             scaler.scale(scaled).backward()
         else:
@@ -321,6 +335,7 @@ def train(config: TrainConfig, components: Components | None = None,
         _write_json_file(out / 'run_config.json', {
             'config': _config_record(config),
             'model_id': MODEL_ID,
+            'model_revision': MODEL_REVISION,
             'model_commit': getattr(model.config, '_commit_hash', None),
             'train_sha256': identity['train_sha256'],
             'val_sha256': identity['val_sha256'],
@@ -342,6 +357,9 @@ def train(config: TrainConfig, components: Components | None = None,
     for epoch in range(done + 1, config.epochs + 1):
         started = time.monotonic()
         torch.manual_seed(config.seed + epoch)
+        # SpecAugment draws its masks from numpy's global generator, so seed it too.
+        np.random.seed(config.seed + epoch)
+        random.seed(config.seed + epoch)
         generator = torch.Generator().manual_seed(config.seed + epoch)
         train_loader = DataLoader(train_set, batch_size=config.batch_size, shuffle=True,
                                   generator=generator, collate_fn=collate,

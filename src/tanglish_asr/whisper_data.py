@@ -83,8 +83,8 @@ def collate(items: list[dict]) -> dict:
     return {'input_features': features, 'labels': labels}
 
 
-def load_processor(model_id: str) -> WhisperProcessor:
-    processor = WhisperProcessor.from_pretrained(model_id)
+def load_processor(model_id: str, revision: str | None = None) -> WhisperProcessor:
+    processor = WhisperProcessor.from_pretrained(model_id, revision=revision)
     processor.tokenizer.set_prefix_tokens(language=LANGUAGE, task=TASK, predict_timestamps=False)
     return processor
 

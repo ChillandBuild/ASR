@@ -1,7 +1,7 @@
 # Roman-script Tanglish ASR
 
 Speech recognition for Tamil–English code-mixed speech (Tanglish), written in **Roman script**.
-Base models: OpenAI Whisper tiny, base and small, full fine-tuning with the conv front-end (conv1/conv2) frozen; no LoRA.
+Base model: OpenAI Whisper small (pinned Hub revision), full fine-tuning with the conv front-end (conv1/conv2) frozen; no LoRA.
 
 > Fresh start (24 Nov 2026): new dataset, new training. The earlier pilot (Oct 2026) is archived outside this repo.
 

@@ -75,7 +75,7 @@ def evaluate_remote(model: str, split: str, output_json: str, batch_size: int) -
         whisper_eval.main(['--model', model_arg, '--split', str(REMOTE_ROOT / split),
                            '--output_json', str(REMOTE_ROOT / output_json),
                            '--root', str(REMOTE_ROOT), '--batch_size', str(batch_size)])
-    except (ValueError, FileNotFoundError) as error:
+    except (ValueError, OSError) as error:  # OSError covers a missing model folder; FileNotFoundError is one
         return {'error': f'{type(error).__name__}: {error}'}
     volume.commit()
     return json.loads((REMOTE_ROOT / output_json).read_text(encoding='utf-8'))['scores']

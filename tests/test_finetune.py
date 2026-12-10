@@ -11,12 +11,14 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 try:
+    import numpy as np
     import torch
     from transformers import WhisperFeatureExtractor
 except ImportError as error:  # pragma: no cover - depends on the environment
     raise unittest.SkipTest(f'torch/transformers unavailable: {error}')
 
-from tanglish_asr.finetune import MODEL_ID, Components, TrainConfig, main, train
+from tanglish_asr.finetune import (MODEL_ID, MODEL_REVISION, Components, TrainConfig,
+                                   accumulation_divisor, load_components, main, train)
 from whisper_stubs import stub_encode, tiny_model, write_split
 
 
@@ -145,6 +147,48 @@ class FinetuneTests(unittest.TestCase):
         fresh.model.register_forward_pre_hook(capture_first_forward)
         train(self.config(epochs=2, resume=True), fresh)
         self.assertTrue(all(torch.equal(saved[k], seen[k]) for k in saved))
+
+    def test_a_short_last_accumulation_group_is_averaged_over_its_own_batches(self):
+        # 10 batches in groups of 4: two full groups, then a group of only 2.
+        self.assertEqual([accumulation_divisor(step, 10, 4) for step in range(1, 11)], [4] * 8 + [2, 2])
+        self.assertEqual({accumulation_divisor(step, 8, 4) for step in range(1, 9)}, {4})
+        self.assertEqual({accumulation_divisor(step, 3, 1) for step in range(1, 4)}, {1})
+        self.assertEqual([accumulation_divisor(step, 2, 4) for step in (1, 2)], [2, 2])
+
+    def test_spec_augment_runs_repeat_exactly_with_the_same_seed(self):
+        def final_weights(name):
+            torch.manual_seed(0)
+            parts = self.components()
+            out = self.root / 'private_outputs' / 'runs' / name
+            train(self.config(epochs=1, output_dir=out, spec_augment=True, learning_rate=1e-2), parts)
+            return {key: value.detach().clone() for key, value in parts.model.state_dict().items()}
+
+        first = final_weights('a')
+        np.random.rand(7)  # disturb numpy's global state; a seeded run must not care
+        second = final_weights('b')
+        self.assertTrue(all(torch.equal(first[key], second[key]) for key in first))
+
+    def test_run_pins_and_records_the_base_model_revision(self):
+        self.assertRegex(MODEL_REVISION, r'^[0-9a-f]{40}$')
+        train(self.config(epochs=1), self.components())
+        saved = json.loads((self.out / 'run_config.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved['model_revision'], MODEL_REVISION)
+
+    def test_resume_refuses_a_run_from_another_model_revision(self):
+        train(self.config(epochs=1), self.components())
+        path = self.out / 'run_config.json'
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        saved['model_revision'] = '0' * 40
+        path.write_text(json.dumps(saved), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'model_revision'):
+            train(self.config(epochs=1, resume=True), self.components())
+
+    def test_real_components_load_the_pinned_revision(self):
+        with mock.patch('tanglish_asr.finetune.WhisperForConditionalGeneration') as model_class, \
+                mock.patch('tanglish_asr.finetune.load_processor') as processor:
+            load_components(MODEL_ID)
+        model_class.from_pretrained.assert_called_once_with(MODEL_ID, revision=MODEL_REVISION)
+        processor.assert_called_once_with(MODEL_ID, revision=MODEL_REVISION)
 
     def test_regularization_is_applied_to_the_model_and_recorded(self):
         parts = self.components()

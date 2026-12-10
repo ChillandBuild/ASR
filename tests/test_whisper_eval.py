@@ -105,10 +105,22 @@ class LengthCapTests(unittest.TestCase):
     def test_a_looping_clip_is_cut_at_its_own_cap_and_flagged(self):
         model = LoopingModel()
         texts, capped = generate_texts(model, FakeProcessor(), torch.zeros(2, 80, 3000), [1.0, 5.0])
-        self.assertEqual(model.max_new_tokens, token_cap(5.0))  # one generate call for the batch
+        # One generate call for the batch, one token past the largest cap so a loop can be detected.
+        self.assertEqual(model.max_new_tokens, token_cap(5.0) + 1)
         self.assertEqual(texts[0], ' '.join(['7'] * token_cap(1.0)))
         self.assertEqual(texts[1], '1 2 3')
         self.assertEqual(capped, [True, False])
+
+    def test_a_clip_that_ends_exactly_at_its_cap_is_not_flagged(self):
+        cap = token_cap(1.0)
+
+        class ExactModel(LoopingModel):
+            def generate(self, features, language, task, max_new_tokens):
+                return torch.tensor([PROMPT + [5] * cap + [EOT] * (max_new_tokens - cap)])
+
+        texts, capped = generate_texts(ExactModel(), FakeProcessor(), torch.zeros(1, 80, 3000), [1.0])
+        self.assertEqual(texts, [' '.join(['5'] * cap)])
+        self.assertEqual(capped, [False])
 
     def test_durations_must_match_the_batch(self):
         with self.assertRaises(ValueError):

@@ -116,6 +116,16 @@ class PendingUploadsTests(unittest.TestCase):
         pending = pending_uploads(self.pairs, {'data/a.wav': 4, 'data/b.wav': 999})
         self.assertEqual([remote for _, remote in pending], ['data/b.wav', 'data/c.wav'])
 
+    def test_split_and_report_files_are_resent_even_at_the_same_size(self):
+        # A same-length transcript fix keeps test.jsonl's byte size; it must still be uploaded.
+        folder = Path(self._tmp.name)
+        pairs = []
+        for name in ('test.jsonl', 'test_report.json', 'd.wav'):
+            (folder / name).write_bytes(b'x' * 5)
+            pairs.append((folder / name, f'splits/{name}'))
+        pending = pending_uploads(pairs, {remote: 5 for _, remote in pairs})
+        self.assertEqual([remote for _, remote in pending], ['splits/test.jsonl', 'splits/test_report.json'])
+
     def test_nothing_on_the_volume_means_everything_is_pending(self):
         self.assertEqual(pending_uploads(self.pairs, {}), self.pairs)
 

@@ -198,6 +198,14 @@ class IndicVoicesTests(unittest.TestCase):
         self.assertEqual(json.loads((output / 'test_report.json').read_text(encoding='utf-8')), report)
         self.assertEqual(before, {name: (output / name).read_bytes() for name in before})
 
+    def test_add_test_leaves_no_temporary_files(self):
+        dataset, output = self.dev_split()
+        write_batch(dataset, 'test', 'test_001', [clip('t0', 'e0', 'p0')])
+        add_test_split(dataset, output, self.root)
+        self.assertEqual(sorted(p.name for p in output.iterdir() if p.name.startswith('test')),
+                         ['test.jsonl', 'test_report.json'])
+        self.assertEqual(list(output.glob('*.tmp')), [])
+
     def test_add_test_refreshes_the_split_as_more_batches_are_drafted(self):
         dataset, output = self.dev_split()
         write_batch(dataset, 'test', 'test_001', [clip('t0', 'e0', 'p0')])

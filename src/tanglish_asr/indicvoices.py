@@ -10,6 +10,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
 import unicodedata
 import wave
@@ -164,6 +165,13 @@ def _relative(path: Path, root: Path) -> str:
     return path.resolve().relative_to(root).as_posix()
 
 
+def _replace_text(path: Path, text: str) -> None:
+    """Write to a temporary file beside `path`, then swap it into place in one step."""
+    tmp = path.with_name(path.name + '.tmp')
+    _write_text(tmp, text)
+    os.replace(tmp, path)
+
+
 def _write_text(path: Path, text: str) -> None:
     protect_private_write(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,7 +236,9 @@ def add_test_split(dataset_dir: Path, split_dir: Path, root: Path) -> dict:
     test = sorted(test, key=lambda r: r['clip_id'])
 
     test_path = split_dir / 'test.jsonl'
-    _write_text(test_path, _jsonl_text(test, root))
+    # Each file is written whole and then swapped in, the list first and its report last, so a rerun
+    # stopped part-way never leaves a half-written list or a report describing a different list.
+    _replace_text(test_path, _jsonl_text(test, root))
     report = {
         'test_clips': len(test),
         'test_excluded': excluded,
@@ -237,7 +247,7 @@ def add_test_split(dataset_dir: Path, split_dir: Path, root: Path) -> dict:
         'test_sha256': sha256(test_path),
         'reference_status': 'machine_draft',
     }
-    _write_text(split_dir / 'test_report.json',
+    _replace_text(split_dir / 'test_report.json',
                 json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n')
     return report
 
