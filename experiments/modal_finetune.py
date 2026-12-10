@@ -32,11 +32,12 @@ image = (
 @app.function(image=image, gpu='T4', cpu=4, timeout=6 * 3600, retries=modal.Retries(max_retries=3),
               volumes={str(REMOTE_ROOT / 'private_outputs'): volume})
 def train_remote(run_name: str, data_dir: str, epochs: int, smoke: bool,
-                 learning_rate: float, patience: int, spec_augment: bool, dropout: float) -> dict:
+                 learning_rate: float, patience: int, spec_augment: bool, dropout: float,
+                 smoke_train_clips: int, smoke_val_clips: int) -> dict:
     from tanglish_asr.finetune import TrainConfig, train
 
     if smoke:
-        epochs, max_train, max_val = 2, 64, 16
+        epochs, max_train, max_val = 2, smoke_train_clips, smoke_val_clips
     else:
         max_train, max_val = None, None
     config = TrainConfig(
@@ -114,7 +115,8 @@ def upload(data_dir: str = 'private_outputs/finetune_data_v2') -> None:
 @app.local_entrypoint()
 def main(run_name: str, data_dir: str = 'private_outputs/finetune_data_v2',
          epochs: int = 8, smoke: bool = False, learning_rate: float = 1e-5, patience: int = 3,
-         spec_augment: bool = False, dropout: float = 0.0) -> None:
+         spec_augment: bool = False, dropout: float = 0.0,
+         smoke_train_clips: int = 64, smoke_val_clips: int = 16) -> None:
     if not RUN_NAME_PATTERN.fullmatch(run_name):
         raise SystemExit(f'run_name must match [A-Za-z0-9][A-Za-z0-9_-]*, got {run_name!r}')
     if epochs < 1:
@@ -125,8 +127,12 @@ def main(run_name: str, data_dir: str = 'private_outputs/finetune_data_v2',
         raise SystemExit(f'patience must be at least 1, got {patience}')
     if not 0 <= dropout < 1:
         raise SystemExit(f'dropout must be in [0, 1), got {dropout}')
+    if smoke_train_clips < 1 or smoke_val_clips < 1:
+        raise SystemExit(f'smoke clip counts must be at least 1, got {smoke_train_clips} '
+                         f'and {smoke_val_clips}')
     summary = train_remote.remote(run_name, _checked_data_dir(data_dir), epochs, smoke,
-                                  learning_rate, patience, spec_augment, dropout)
+                                  learning_rate, patience, spec_augment, dropout,
+                                  smoke_train_clips, smoke_val_clips)
     if 'error' in summary:
         print(summary['error'])
         raise SystemExit(1)
