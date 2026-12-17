@@ -99,6 +99,56 @@ Notes on runs:
 Modal is already in the project environment, so do not `pip install` it separately. Log in once with
 `.venv\Scripts\python.exe -m modal token new`. The pins for the cloud image are in `requirements-modal.txt`.
 
+## Fine-tuning Whisper large-v3-turbo with Soup
+
+`experiments/modal_soup_finetune.py` trains `openai/whisper-large-v3-turbo` (809M parameters) with the
+[Soup CLI](https://github.com/MakazhanAlpamys/Soup) (`task: asr`) as a **LoRA adapter** on one Modal A100-40GB.
+Pass `--base openai/whisper-large-v3` to train the full large model instead (1.55B parameters).
+It reuses the splits and the `tanglish-asr` volume from the whisper-small flow above (steps 1 to 3 of that list).
+What each piece does: `src/tanglish_asr/soup_finetune.py` turns `train.jsonl` into Soup's `{"audio", "text"}` rows
+and writes `soup.yaml`; Soup trains and saves one adapter per epoch; `select` scores every epoch on `val.jsonl`
+with our own scorer, keeps the lowest cleaned WER, and merges it into a plain Whisper model at
+`runs/<run>/best_model`, which the existing `evaluate` command can score on the test split.
+
+```powershell
+# The package is not pip-installed in .venv, so put src on the path first (modal_finetune.py needs this too)
+$env:PYTHONPATH = "src"
+
+# Pre-flight only: Soup checks the config and the data, nothing trains
+.venv\Scripts\python.exe -m modal run experiments/modal_soup_finetune.py::main --run-name large_soup_check --dry-run
+
+# GPU smoke test (2 epochs, 64 clips), then the full run
+.venv\Scripts\python.exe -m modal run experiments/modal_soup_finetune.py::main --run-name large_soup_smoke --smoke
+.venv\Scripts\python.exe -m modal run --detach experiments/modal_soup_finetune.py::main --run-name large_soup_v1 --spec-augment
+
+# Pick the best epoch on val.jsonl and write runs/large_soup_v1/best_model
+.venv\Scripts\python.exe -m modal run experiments/modal_soup_finetune.py::select --run-name large_soup_v1
+
+# Score it on the held-out test split (smaller batch than small: turbo is bigger)
+.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::evaluate --model private_outputs/runs/large_soup_v1/best_model --name large_soup_v1_test --batch-size 4
+```
+
+Defaults: LoRA rank 32 on all attention and feed-forward projections, learning rate 3e-4, 8 epochs, batch 4 with
+4 accumulation steps (effective 16). Options on `main`: `--epochs`, `--learning-rate`, `--lora-r`, `--lora-alpha`,
+`--batch-size`, `--grad-accum`, `--spec-augment`, `--gradient-checkpointing`, `--base`.
+
+Things to know before spending GPU money:
+
+- **Untested on a GPU.** The helpers have unit tests and the config keys were checked against Soup 0.78.1's source
+  (a Modal `--dry-run` caught one key that only exists on Soup's unreleased `main` branch), but no training has run on
+  Modal. Run `--dry-run`, then `--smoke`, before a full run.
+- **Soup lacks three things our whisper-small trainer has.** `--spec-augment` adds SpecAugment (Soup has no option, so the
+  script trains from a copy of the base model whose config turns it on). `select` replaces best-epoch-by-WER. Length-capped
+  decoding is already in our scorer, which runs at `select` and `evaluate` time.
+- **Gradient checkpointing is off by default.** With LoRA on a frozen base, PyTorch's reentrant checkpointing can leave the
+  encoder adapters with no gradients, and Soup's ASR trainer has no guard for it that we could find. Batch 4 without it
+  should fit in 40 GB by our estimate, which no run has confirmed; if the smoke run runs out of memory, lower `--batch-size`
+  and raise `--grad-accum` first.
+- Soup's `data.val_split` is carved from the training rows, so the config sets it to 0 and keeps `val.jsonl` clean.
+- The Soup version is pinned in `src/tanglish_asr/soup_finetune.py` (`SOUP_VERSION`). Soup changes fast; re-check the config
+  keys when you bump it.
+- A run name is used once: a rerun with the same name refuses to overwrite `runs/<run>/soup`.
+
 ## Training
 
 `experiments/train_whisper_small_aligned.py` reads JSONL splits, one clip per line:
