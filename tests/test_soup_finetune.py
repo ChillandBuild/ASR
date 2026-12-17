@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 from tanglish_asr.soup_finetune import (LORA_TARGETS, SoupSettings, adapter_dirs, build_config,
+                                        keep_every_checkpoint,
                                         pick_best, render_yaml, soup_row, steps_per_epoch, write_config,
                                         write_soup_split)
 
@@ -191,6 +192,28 @@ class AdapterDirTests(unittest.TestCase):
             adapter_dirs(self.out)
         with self.assertRaises(FileNotFoundError):
             adapter_dirs(self.out / 'missing')
+
+
+class KeepEveryCheckpointTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.source = Path(self._tmp.name) / 'asr.py'
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_limit_is_removed_and_a_second_call_changes_nothing(self):
+        self.source.write_text('args(save_steps=5,\n     save_total_limit=3,\n     fp16=True)\n', encoding='utf-8')
+        for _ in range(2):
+            keep_every_checkpoint(self.source)
+            self.assertEqual(self.source.read_text(encoding='utf-8'),
+                             'args(save_steps=5,\n     save_total_limit=None,\n     fp16=True)\n')
+
+    def test_an_unexpected_source_is_refused(self):
+        for text in ('args(save_steps=5)\n', 'save_total_limit=3,\nsave_total_limit=3,\n'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.source.write_text(text, encoding='utf-8')
+                keep_every_checkpoint(self.source)
 
 
 class PickBestTests(unittest.TestCase):

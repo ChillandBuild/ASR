@@ -12,6 +12,7 @@ Usage (run from the repo root; uploading audio needs the project owner's approva
     modal run experiments/modal_soup_finetune.py::select --run-name large_soup_v1
     modal run experiments/modal_finetune.py::evaluate --model private_outputs/runs/large_soup_v1/best_model --name large_soup_v1_test --batch-size 4
 """
+import importlib.util
 import json
 import os
 import re
@@ -23,7 +24,7 @@ import modal
 
 from tanglish_asr.cloud import remote_data_dir
 from tanglish_asr.soup_finetune import (DEFAULT_BASE, SOUP_VERSION, SoupSettings, adapter_dirs,
-                                        merge_adapter, pick_best, steps_per_epoch, write_config,
+                                        keep_every_checkpoint, merge_adapter, pick_best, steps_per_epoch, write_config,
                                         write_soup_split)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +105,7 @@ def train_remote(run_name: str, data_dir: str, base: str, epochs: int, smoke: bo
                             save_steps=steps_per_epoch(rows, batch_size, grad_accum))
     try:
         config = write_config(settings, run_dir / 'soup.yaml')
+        keep_every_checkpoint(Path(importlib.util.find_spec('soup_cli.trainer.asr').origin))
     except ValueError as error:
         return {'error': f'ValueError: {error}'}
     command = ['soup', 'train', '--config', str(run_dir / 'soup.yaml'), '--yes']

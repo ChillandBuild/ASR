@@ -134,16 +134,18 @@ Defaults: LoRA rank 32 on all attention and feed-forward projections, learning r
 
 Things to know before spending GPU money:
 
-- **Untested on a GPU.** The helpers have unit tests and the config keys were checked against Soup 0.78.1's source
-  (a Modal `--dry-run` caught one key that only exists on Soup's unreleased `main` branch), but no training has run on
-  Modal. Run `--dry-run`, then `--smoke`, before a full run.
+- **Smoke-tested only (2026-12-17).** Training with and without `--spec-augment`, and `select`, ran on Modal with 64 clips
+  for 2 epochs (peak 16.2 GB of GPU memory at batch 4). Run `--dry-run`, then `--smoke`, before a full run if you change
+  the settings.
+- **Soup keeps only the last 3 checkpoints**, with no option to change it, so `train_remote` edits that line in the
+  container (`keep_every_checkpoint`). Without this, `select` could not pick an early epoch.
+- **The loss Soup prints is about 4 times too high** (it is summed over the 4 accumulation steps). Judge runs by WER.
 - **Soup lacks three things our whisper-small trainer has.** `--spec-augment` adds SpecAugment (Soup has no option, so the
   script trains from a copy of the base model whose config turns it on). `select` replaces best-epoch-by-WER. Length-capped
   decoding is already in our scorer, which runs at `select` and `evaluate` time.
 - **Gradient checkpointing is off by default.** With LoRA on a frozen base, PyTorch's reentrant checkpointing can leave the
   encoder adapters with no gradients, and Soup's ASR trainer has no guard for it that we could find. Batch 4 without it
-  should fit in 40 GB by our estimate, which no run has confirmed; if the smoke run runs out of memory, lower `--batch-size`
-  and raise `--grad-accum` first.
+  fits easily in 40 GB; if a bigger model runs out of memory, lower `--batch-size` and raise `--grad-accum` first.
 - Soup's `data.val_split` is carved from the training rows, so the config sets it to 0 and keeps `val.jsonl` clean.
 - The Soup version is pinned in `src/tanglish_asr/soup_finetune.py` (`SOUP_VERSION`). Soup changes fast; re-check the config
   keys when you bump it.

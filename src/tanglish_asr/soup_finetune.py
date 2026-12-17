@@ -189,6 +189,23 @@ def write_config(settings: SoupSettings, path: Path) -> dict:
     return config
 
 
+def keep_every_checkpoint(trainer_source: Path) -> None:
+    """Edit the installed soup_cli/trainer/asr.py so Soup keeps every epoch's checkpoint.
+
+    Soup 0.78.1 hard-codes `save_total_limit=3` with no config key for it, so an 8-epoch run would
+    delete epochs 1 to 5 before `select` could score them. Raises if the line is not there exactly
+    once, which is what a Soup version bump would look like.
+    """
+    trainer_source = Path(trainer_source)
+    text = trainer_source.read_text(encoding='utf-8')
+    limited, unlimited = 'save_total_limit=3,', 'save_total_limit=None,'
+    if text.count(unlimited) == 1 and limited not in text:
+        return  # already edited: Modal can reuse a container
+    if text.count(limited) != 1:
+        raise ValueError(f'{trainer_source}: expected exactly one {limited!r}; did the Soup version change?')
+    trainer_source.write_text(text.replace(limited, unlimited), encoding='utf-8')
+
+
 def adapter_dirs(output_dir: Path) -> list[Path]:
     """Adapter folders a Soup run left, oldest epoch first.
 
