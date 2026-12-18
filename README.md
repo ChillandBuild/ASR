@@ -121,6 +121,13 @@ $env:PYTHONPATH = "src"
 .venv\Scripts\python.exe -m modal run experiments/modal_soup_finetune.py::main --run-name large_soup_smoke --smoke
 .venv\Scripts\python.exe -m modal run --detach experiments/modal_soup_finetune.py::main --run-name large_soup_v1 --spec-augment
 
+# Full run that does not depend on this computer: `main` stops if the laptop sleeps or the terminal is
+# killed, because the run lives inside that command. Deploy once (again after any code change), then launch:
+# the call is made on the deployed app, this command returns at once, and the run keeps going on Modal.
+.venv\Scripts\python.exe -m modal deploy experiments/modal_soup_finetune.py
+.venv\Scripts\python.exe -m modal run experiments/modal_soup_finetune.py::launch --run-name large_soup_v1 --spec-augment
+.venv\Scripts\python.exe -m modal app logs tanglish-whisper-soup
+
 # Pick the best epoch on val.jsonl and write runs/large_soup_v1/best_model
 .venv\Scripts\python.exe -m modal run experiments/modal_soup_finetune.py::select --run-name large_soup_v1
 

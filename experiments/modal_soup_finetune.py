@@ -9,6 +9,9 @@ Usage (run from the repo root; uploading audio needs the project owner's approva
     modal run experiments/modal_soup_finetune.py::main --run-name large_soup_check --dry-run
     modal run experiments/modal_soup_finetune.py::main --run-name large_soup_smoke --smoke
     modal run --detach experiments/modal_soup_finetune.py::main --run-name large_soup_v1
+Or, so the run survives the laptop sleeping or the terminal closing (deploy once, then launch):
+    modal deploy experiments/modal_soup_finetune.py
+    modal run experiments/modal_soup_finetune.py::launch --run-name large_soup_v1
     modal run experiments/modal_soup_finetune.py::select --run-name large_soup_v1
     modal run experiments/modal_finetune.py::evaluate --model private_outputs/runs/large_soup_v1/best_model --name large_soup_v1_test --batch-size 4
 """
@@ -32,7 +35,8 @@ REMOTE_ROOT = Path('/root/asr')
 HF_HOME = '/root/hf'
 RUN_NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 
-app = modal.App('tanglish-whisper-soup')
+APP_NAME = 'tanglish-whisper-soup'
+app = modal.App(APP_NAME)
 volume = modal.Volume.from_name('tanglish-asr', create_if_missing=True)
 hf_cache = modal.Volume.from_name('hf-cache', create_if_missing=True)  # keeps the model download
 image = (
@@ -191,6 +195,14 @@ def _checked_path(path: str) -> str:
         raise SystemExit(str(error)) from error
 
 
+def _checked_train_args(run_name: str, data_dir: str, smoke_train_clips: int) -> str:
+    """Validate the inputs `main` and `launch` share; return the data folder as a volume path."""
+    _checked_run_name(run_name)
+    if smoke_train_clips < 1:
+        raise SystemExit(f'smoke_train_clips must be at least 1, got {smoke_train_clips}')
+    return _checked_path(data_dir)
+
+
 @app.local_entrypoint()
 def main(run_name: str, data_dir: str = 'private_outputs/finetune_data_v2', base: str = DEFAULT_BASE,
          epochs: int = 8, smoke: bool = False, learning_rate: float = 3e-4, lora_r: int = 32,
@@ -203,16 +215,40 @@ def main(run_name: str, data_dir: str = 'private_outputs/finetune_data_v2', base
     gradient_checkpointing: leave off unless memory runs out. With a LoRA adapter on a frozen base,
         PyTorch's reentrant checkpointing can leave the encoder adapters without gradients.
     """
-    _checked_run_name(run_name)
-    if smoke_train_clips < 1:
-        raise SystemExit(f'smoke_train_clips must be at least 1, got {smoke_train_clips}')
-    summary = train_remote.remote(run_name, _checked_path(data_dir), base, epochs, smoke, learning_rate,
+    data_path = _checked_train_args(run_name, data_dir, smoke_train_clips)
+    summary = train_remote.remote(run_name, data_path, base, epochs, smoke, learning_rate,
                                   lora_r, lora_alpha, batch_size, grad_accum, spec_augment,
                                   gradient_checkpointing, dry_run, smoke_train_clips)
     if 'error' in summary:
         print(summary['error'])
         raise SystemExit(1)
     print(json.dumps(summary, allow_nan=False))
+
+
+@app.local_entrypoint()
+def launch(run_name: str, data_dir: str = 'private_outputs/finetune_data_v2', base: str = DEFAULT_BASE,
+           epochs: int = 8, smoke: bool = False, learning_rate: float = 3e-4, lora_r: int = 32,
+           lora_alpha: int = 64, batch_size: int = 4, grad_accum: int = 4, spec_augment: bool = False,
+           gradient_checkpointing: bool = False, dry_run: bool = False, smoke_train_clips: int = 64) -> None:
+    """Start the same training as `main` on the DEPLOYED app, then return at once.
+
+    `main` runs inside this command, so the run stops if this computer sleeps, loses its connection or
+    the terminal is killed. A call made on a deployed app keeps running on Modal whatever the laptop does.
+    Deploy first, and again after any change to this file or to src/tanglish_asr (the deployed copy is a
+    snapshot):
+        modal deploy experiments/modal_soup_finetune.py
+    Follow the run with `modal app logs tanglish-whisper-soup` or on the Modal dashboard.
+    """
+    data_path = _checked_train_args(run_name, data_dir, smoke_train_clips)
+    try:
+        call = modal.Function.from_name(APP_NAME, 'train_remote').spawn(
+            run_name, data_path, base, epochs, smoke, learning_rate, lora_r, lora_alpha, batch_size,
+            grad_accum, spec_augment, gradient_checkpointing, dry_run, smoke_train_clips)
+    except modal.exception.NotFoundError as error:
+        raise SystemExit(f'{APP_NAME} is not deployed. Run: modal deploy experiments/modal_soup_finetune.py') from error
+    print(f'started {run_name} on Modal (call {call.object_id}); this command is done and can be closed')
+    print(f'logs:  modal app logs {APP_NAME}')
+    print(f'check: modal volume ls tanglish-asr runs/{run_name}/soup')
 
 
 @app.local_entrypoint()
