@@ -112,8 +112,7 @@ def is_spelling_variant(reference_word: str, hypothesis_word: str, threshold: fl
 
     Called only for substitutions, so the two words always differ.
     """
-    # TODO(human)
-    raise NotImplementedError('is_spelling_variant: the forgive-or-not rule is not written yet')
+    return similarity(reference_word, hypothesis_word, measure) >= threshold
 
 
 Rule = Callable[[str, str, float, str], bool]
