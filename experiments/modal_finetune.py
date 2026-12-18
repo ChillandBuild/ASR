@@ -17,7 +17,8 @@ from tanglish_asr.cloud import chunked, files_to_upload, pending_uploads, remote
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REMOTE_ROOT = Path('/root/asr')
 RUN_NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
-HUB_PREFIX = 'openai/whisper-'  # an untuned Hub model, scored as a baseline
+# Untuned Hub models scored as baselines: OpenAI's own, and vasista22's Tamil fine-tunes.
+HUB_PREFIXES = ('openai/whisper-', 'vasista22/whisper-')
 UPLOAD_CHUNK_FILES = 250
 
 app = modal.App('tanglish-whisper-finetune')
@@ -68,14 +69,18 @@ def train_remote(run_name: str, data_dir: str, epochs: int, smoke: bool,
 
 @app.function(image=image, gpu='T4', cpu=4, timeout=2 * 3600,
               volumes={str(REMOTE_ROOT / 'private_outputs'): volume})
-def evaluate_remote(model: str, split: str, output_json: str, batch_size: int) -> dict:
+def evaluate_remote(model: str, split: str, output_json: str, batch_size: int, revision: str = '',
+                    generation_config_from: str = '', max_clips: int = 0) -> dict:
     from tanglish_asr import whisper_eval
 
-    model_arg = model if model.startswith(HUB_PREFIX) else str(REMOTE_ROOT / model)
+    model_arg = model if model.startswith(HUB_PREFIXES) else str(REMOTE_ROOT / model)
+    extra = ['--revision', revision] if revision else []
+    extra += ['--generation_config_from', generation_config_from] if generation_config_from else []
+    extra += ['--max_clips', str(max_clips)] if max_clips else []
     try:
         whisper_eval.main(['--model', model_arg, '--split', str(REMOTE_ROOT / split),
                            '--output_json', str(REMOTE_ROOT / output_json),
-                           '--root', str(REMOTE_ROOT), '--batch_size', str(batch_size)])
+                           '--root', str(REMOTE_ROOT), '--batch_size', str(batch_size), *extra])
     except (ValueError, OSError) as error:  # OSError covers a missing model folder; FileNotFoundError is one
         return {'error': f'{type(error).__name__}: {error}'}
     volume.commit()
@@ -141,20 +146,27 @@ def main(run_name: str, data_dir: str = 'private_outputs/finetune_data_v2',
 
 @app.local_entrypoint()
 def evaluate(model: str, name: str, split: str = 'private_outputs/finetune_data_v2/test.jsonl',
-             batch_size: int = 16) -> None:
+             batch_size: int = 16, revision: str = '', generation_config_from: str = '',
+             max_clips: int = 0) -> None:
     """Score a model on a split; results go to private_outputs/eval/<name>.json on the volume.
 
     model: a folder on the volume (private_outputs/runs/<run>/best_model) or an untuned
-    openai/whisper-* Hub ID for a baseline.
+    openai/whisper-* or vasista22/whisper-* Hub ID for a baseline.
+    revision: pin a Hub model to one commit.
+    generation_config_from: Hub ID to borrow Whisper's language/task token table from, for an old
+    checkpoint that lacks it (vasista22/whisper-tamil-large-v2 needs openai/whisper-large-v2).
+    max_clips: score only the first N clips, for a smoke test (0 = all).
     """
     if not RUN_NAME_PATTERN.fullmatch(name):
         raise SystemExit(f'name must match [A-Za-z0-9][A-Za-z0-9_-]*, got {name!r}')
     if batch_size < 1:
         raise SystemExit(f'batch_size must be at least 1, got {batch_size}')
-    if not model.startswith(HUB_PREFIX):
+    if max_clips < 0:
+        raise SystemExit(f'max_clips must be 0 (all) or more, got {max_clips}')
+    if not model.startswith(HUB_PREFIXES):
         model = _checked_data_dir(model)
     scores = evaluate_remote.remote(model, _checked_data_dir(split), f'private_outputs/eval/{name}.json',
-                                    batch_size)
+                                    batch_size, revision, generation_config_from, max_clips)
     if 'error' in scores:
         print(scores['error'])
         raise SystemExit(1)
