@@ -13,7 +13,7 @@ try:
 except ImportError as error:  # pragma: no cover - depends on the environment
     raise unittest.SkipTest(f'torch/transformers unavailable: {error}')
 
-from tanglish_asr.whisper_eval import (MAX_NEW_TOKENS, check_output_path, check_references, generate_texts,
+from tanglish_asr.whisper_eval import (MAX_NEW_TOKENS, borrow_language_tokens, check_output_path, check_references, generate_texts,
                                        load_reviews, score_split, token_cap)
 
 EOT = 50257
@@ -202,6 +202,33 @@ class OutputPathTests(unittest.TestCase):
             existing.write_text('{}', encoding='utf-8')
             with self.assertRaises(ValueError):
                 check_output_path(root, existing)
+
+
+
+class BorrowLanguageTokensTest(unittest.TestCase):
+    """vasista22/whisper-tamil-large-v2 was saved by transformers 4.27 without a language table."""
+
+    SOURCE = {'lang_to_id': {'<|ta|>': 50287}, 'task_to_id': {'transcribe': 50359},
+              'no_timestamps_token_id': 50363, 'is_multilingual': True}
+
+    def test_missing_keys_are_copied(self):
+        from types import SimpleNamespace
+        old = SimpleNamespace(suppress_tokens=[])
+        borrow_language_tokens(old, SimpleNamespace(**self.SOURCE))
+        self.assertEqual(old.lang_to_id, {'<|ta|>': 50287})
+        self.assertEqual(old.no_timestamps_token_id, 50363)
+
+    def test_matching_keys_are_left_alone(self):
+        from types import SimpleNamespace
+        current = SimpleNamespace(**self.SOURCE)
+        borrow_language_tokens(current, SimpleNamespace(**self.SOURCE))
+        self.assertEqual(current.task_to_id, {'transcribe': 50359})
+
+    def test_conflicting_token_numbering_is_refused(self):
+        from types import SimpleNamespace
+        current = SimpleNamespace(**{**self.SOURCE, 'no_timestamps_token_id': 1})
+        with self.assertRaises(ValueError):
+            borrow_language_tokens(current, SimpleNamespace(**self.SOURCE))
 
 
 if __name__ == '__main__':

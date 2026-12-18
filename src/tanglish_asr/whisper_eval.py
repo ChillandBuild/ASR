@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import torch
-from transformers import WhisperForConditionalGeneration
+from transformers import GenerationConfig, WhisperForConditionalGeneration
 
 from .common import sha256
 from .evaluate import check_review, score_pairs, script_stats
@@ -28,6 +28,26 @@ MAX_NEW_TOKENS = 440
 TOKENS_PER_SECOND = 13
 TOKEN_MARGIN = 10
 REVIEW_STATUSES = frozenset({'pending', 'approved', 'rejected'})
+# What generate(language=..., task=...) needs from a generation config. Checkpoints saved by old
+# transformers versions (vasista22/whisper-tamil-large-v2, 4.27.4) lack them.
+LANGUAGE_TOKEN_KEYS = ('lang_to_id', 'task_to_id', 'no_timestamps_token_id', 'is_multilingual')
+
+
+def borrow_language_tokens(generation_config, source) -> None:
+    """Copy Whisper's language/task token table from `source` into a config that lacks it.
+
+    Only missing keys are filled. A key the model already has with a different value is an error:
+    it would mean the two checkpoints number their tokens differently.
+    """
+    for key in LANGUAGE_TOKEN_KEYS:
+        wanted = getattr(source, key, None)
+        if wanted is None:
+            raise ValueError(f'source generation config has no {key}')
+        current = getattr(generation_config, key, None)
+        if current is None:
+            setattr(generation_config, key, wanted)
+        elif current != wanted:
+            raise ValueError(f'{key} differs between the model and the source generation config')
 
 
 def token_cap(duration_s: float) -> int:
@@ -168,17 +188,28 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--review_csv', type=Path, default=None)
     parser.add_argument('--root', type=Path, default=Path('.'))
     parser.add_argument('--batch_size', type=int, default=8)
+    parser.add_argument('--revision', default=None, help='Hub commit to pin the model to')
+    parser.add_argument('--generation_config_from', default=None,
+                        help='Hub ID to borrow the language/task token table from (old checkpoints)')
+    parser.add_argument('--max_clips', type=int, default=0, help='Score only the first N clips (0 = all)')
     args = parser.parse_args(argv)
+    if args.max_clips < 0:
+        raise ValueError(f'max_clips must be 0 (all) or more, got {args.max_clips}')
 
     root = args.root.resolve()
     check_output_path(root, args.output_json)
     records = read_split(args.split)
+    if args.max_clips:
+        records = records[:args.max_clips]
     split_sha256 = sha256(args.split)
     reviews = load_reviews(args.review_csv, records) if args.review_csv else None
     check_references(records, reviews)
 
-    processor = load_processor(args.model)
-    model = prepare_model(WhisperForConditionalGeneration.from_pretrained(args.model))
+    processor = load_processor(args.model, revision=args.revision)
+    model = prepare_model(WhisperForConditionalGeneration.from_pretrained(args.model, revision=args.revision))
+    if args.generation_config_from:
+        borrow_language_tokens(model.generation_config,
+                               GenerationConfig.from_pretrained(args.generation_config_from))
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     model.to(device).eval()
     with torch.no_grad():
@@ -187,6 +218,9 @@ def main(argv: list[str] | None = None) -> None:
     scores = score_split(records, hypotheses, reviews, capped)
     payload = {
         'model': args.model,
+        'revision': args.revision,
+        'generation_config_from': args.generation_config_from,
+        'max_clips': args.max_clips,
         'split': str(args.split),
         'split_sha256': split_sha256,
         'scores': scores,
