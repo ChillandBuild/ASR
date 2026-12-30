@@ -1,0 +1,52 @@
+Gemini handoff for Roman Tanglish training audio
+
+FILL IN BEFORE RUNNING
+
+Assignment: <1, 2, or 3>
+Input folder: <path to your copy of the audio and batch CSVs>
+Gemini model and version: <the exact model agreed with the project owner>
+Tool or app: <for example, Antigravity>
+
+1. Work only on your assigned batch range.
+   Assignment 1: train_018 through train_023
+   Assignment 2: train_024 through train_029
+   Assignment 3: train_030 through train_035
+   Each assignment has 6 batches and 900 clips. Process the batches in order.
+   The pilot, train_001 through train_017, dev, and test are outside this task.
+
+2. Match each clip to the WAV at audio_path in its batch CSV. Resolve relative
+   audio paths from the input folder. Keep clip_number and clip_id exactly as
+   listed. Listen to each WAV directly in Gemini. Use the glossary only to check
+   spelling. Published transcripts and earlier drafts are outside the task.
+   If this Gemini session cannot process audio directly, stop and report it.
+
+3. Write Roman Tanglish in the order spoken. Keep colloquial Tamil, English,
+   fillers, repetitions, false starts, names, and the exact values of numbers.
+   Preserve the spoken wording. Avoid translation, grammar edits, and guesses.
+   Use ordinary English spelling and hyphenate Tamil endings on English words
+   such as office-ku and meeting-oda. Use [unclear] where speech is inaudible.
+   Keep clips with cut starts or ends and transcribe what is audible.
+
+4. Use the same spelling_glossary.csv provided to everyone. Leave that copy
+   read-only. Preserve distinctions such as aanaa (but) and anna (brother).
+   If you add spellings, return glossary_updates_<assignment>.csv using the
+   original glossary columns so the project owner can merge them.
+
+5. Save one UTF-8 <batch>_drafts.csv per batch in your own output folder, in
+   manifest order, with these columns:
+   clip_number,clip_id,roman_transcript,audio_issue,review_notes,drafted_by
+
+   Use one audio_issue value: none, unclear, cut_start, cut_end, or unreadable.
+   Note any additional issues in review_notes. If a WAV is missing or cannot
+   be opened, use unreadable, leave roman_transcript empty, and describe the
+   problem in review_notes. Use the exact Gemini model and version in drafted_by.
+
+6. Before moving on, check that every (clip_number, clip_id) pair matches the
+   manifest exactly once and that each transcript has text unless the clip is
+   marked unreadable. On resume, keep the existing valid rows and fill in missing
+   rows. Skip an output that passes these checks. Leave all inputs read-only.
+
+7. Return the completed CSVs privately to the project owner. Include your
+   assignment, batches finished, exact Gemini model and tool, and the clip IDs
+   marked unreadable. If you stop early, report the last validated batch and
+   where to resume. The project owner will update the master batch index.
