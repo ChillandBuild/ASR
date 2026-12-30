@@ -18,6 +18,26 @@ The most valuable outcome is a reliable answer about how to prepare training tra
 
 **Start here** · [Pilot evidence](#1-current-evidence) · [Scientific contribution](#2-research-questions-and-novelty) · [Experiments](#4-experiment-design) · [Implementation](#7-phase-by-phase-implementation) · [Papers](#11-citation-library)
 
+## Implementation status
+
+Updated 30 December 2026. The plan below is unchanged from version 1.0. Details: [Phase 0 report](phase0_report.md), [experiment tracker](../output/handover/Experiment_tracker.csv).
+
+| Phase | Status | Actual result | Pending |
+|---|---|---|---|
+| 0 · Recover the pilot | Mostly done | All pilot counts reproduce. Untuned Turbo 100.5% WER. Kili + converter 41.1%, against 30.1% for Turbo v4 and 53.9% for Flex. | Owner's permission, approved protocol, refreshed literature matrix, Flex mixed-script run |
+| 1 · Listening audit | Ready, not started | None. 300-clip and suffix packs are built. | Two listeners, an adjudicator, permission to share audio |
+| 2 · Paired corpus and locked tests | Not started | None | Everything |
+| 3 · Matched baselines | Not started | None. External baselines above are development runs. | Five arms, three seeds. Needs Phase 2 labels |
+| 4 · Training objective | Not started | Loss formula only, no trainer | B0-B3 and ablations |
+| 5 · Independent evaluation | Not started | None | Cross-validation, explainability, transfer, final listening |
+| 6 · Publication | Not started | Pilot draft only | Everything |
+
+**Changes to how the study should be argued**
+
+- Flex alone is too weak a comparator. Kili + converter beats it by 12.8 points.
+- The same suffix rule that flags 124 formalisations for Flex flags none for Kili + converter. Do not attribute formalisation to two-stage systems.
+- All scores so far use machine-drafted references. None supports a final claim.
+
 ## 1. Current evidence
 
 ### 1.1 Completed work

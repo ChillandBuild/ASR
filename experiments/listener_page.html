@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Listening task</title>
+<style>
+body{font:17px/1.5 system-ui,sans-serif;max-width:760px;margin:0 auto;padding:20px;color:#1b1b1b;background:#fff}
+textarea,input[type=text]{width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid #888;border-radius:4px}
+textarea{height:130px}audio{width:100%;margin:10px 0}label{display:block;margin:12px 0 4px}
+button,select{font:inherit;padding:8px 14px;margin:4px 6px 4px 0}#next{background:#174ea6;color:#fff;border:0;border-radius:4px}
+details{border:1px solid #bbb;border-radius:4px;padding:8px 14px;margin:14px 0}li{margin:5px 0}code{background:#eee;padding:0 4px}
+#state{color:#444}hr{border:0;border-top:1px solid #ccc;margin:22px 0}
+</style></head><body>
+<h1 id="title"></h1>
+<details open><summary><b>Instructions (please read first)</b></summary>
+<p>Listen to each clip and type <b>exactly what the person says</b>, using English letters for Tamil. Work alone, from the audio only.</p>
+<ul>
+<li><b>Keep the spoken form.</b> If they say <code>veetla</code>, do not write <code>veettil</code>. If they really use a formal word, write the formal word.</li>
+<li><b>Do not tidy up.</b> Keep repeated words, unfinished words, and small words such as <code>da</code>, <code>nga</code>, <code>aama</code>. Do not translate or summarise.</li>
+<li><b>Spell Tamil the way you naturally type it,</b> but spell the same word the same way every time. There is no official spelling list.</li>
+<li><b>Use normal English spelling for English words.</b> Join a Tamil ending with a hyphen: <code>office-ku</code>, <code>meeting-la</code>.</li>
+<li><b>Take care with endings and negatives.</b> <code>venum</code> and <code>venaam</code>, or <code>varuven</code> and <code>varuvaan</code>, mean different things.</li>
+<li><b>Write numbers as the words you hear:</b> <code>rendu</code>, <code>two hundred</code>.</li>
+<li><b>If you cannot make out a part,</b> type <code>[unclear]</code> there and tick the box. Do not guess. Also tick it if a word is cut off, or people talk over each other.</li>
+<li><b>Names:</b> write what you hear. Say in the notes if you are unsure of the spelling.</li>
+<li>Replay as often as you like. Punctuation and capital letters do not matter.</li>
+</ul>
+<p><b>Please do not</b> use speech-to-text or AI tools, look for the clips online, discuss them with the other listener, or share the recordings. They are of real people. Skip any clip you are uncomfortable with, or stop at any time.</p>
+<p><b>Saving:</b> your work is saved in this browser as you type. Click <b>Download my answers</b> at the end of every session as a backup. When finished, send back that file, then delete the recordings.</p>
+</details>
+<p id="state"></p>
+<button id="prev">Previous</button><select id="jump" aria-label="Go to clip"></select><button id="blank">Next empty clip</button>
+<hr>
+<h2 id="item"></h2><audio id="audio" controls preload="auto"></audio>
+<label for="text">What do you hear?</label><textarea id="text" spellcheck="false" autocomplete="off"></textarea>
+<label><input type="checkbox" id="unclear"> Something is unclear, cut off or overlapping</label>
+<label for="notes">Notes (optional)</label><input type="text" id="notes" autocomplete="off">
+<p><button id="next">Save and go to next clip</button></p><hr>
+<button id="download">Download my answers</button>
+<label for="load">Continue from a downloaded file (replaces what is on this page)</label><input type="file" id="load" accept=".csv">
+<p><small>Audio: IndicVoices by AI4Bharat, licensed CC BY 4.0. Clips were selected and renamed.</small></p>
+<script>
+const TASK=/*TASK*/null;
+const COLS=['item','audio','transcript','unclear_or_cut','notes','seconds_spent'],KEY='listening:'+TASK.name;
+const $=id=>document.getElementById(id);
+const empty=()=>TASK.items.map(i=>({item:i,audio:'audio/'+i+'.wav',transcript:'',unclear_or_cut:'',notes:'',seconds_spent:0}));
+let rows=empty(),at=0,last=Date.now();
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.length===rows.length)rows=s}catch(e){}
+document.title=$('title').textContent=TASK.title;
+rows.forEach((r,i)=>$('jump').add(new Option(r.item,i)));
+function save(){
+  const now=Date.now(),r=rows[at];r.seconds_spent+=Math.min(60,(now-last)/1000);last=now;  // long breaks count as 60 s at most
+  r.transcript=$('text').value;r.unclear_or_cut=$('unclear').checked?'yes':'';r.notes=$('notes').value;
+  let ok=true;try{localStorage.setItem(KEY,JSON.stringify(rows))}catch(e){ok=false}
+  const done=rows.filter(x=>x.transcript.trim()).length;
+  $('state').textContent=done+' of '+rows.length+' clips done.'+(ok?'':' This browser cannot save your work: download your answers before closing.');
+}
+function show(i){at=Math.max(0,Math.min(rows.length-1,i));const r=rows[at];last=Date.now();
+  $('item').textContent='Clip '+(at+1)+' of '+rows.length;$('audio').src=r.audio;$('text').value=r.transcript;
+  $('unclear').checked=r.unclear_or_cut==='yes';$('notes').value=r.notes;$('jump').value=at;save()}
+function go(i){save();show(i)}
+$('next').onclick=()=>{go(at+1);$('audio').play().catch(()=>{});$('text').focus()};
+$('prev').onclick=()=>go(at-1);$('jump').onchange=e=>go(+e.target.value);
+$('blank').onclick=()=>{save();const i=rows.findIndex(r=>!r.transcript.trim());if(i<0)alert('Every clip has an answer.');else show(i)};
+for(const id of ['text','notes','unclear'])$(id).addEventListener('input',save);
+const quote=v=>'"'+String(v).replace(/"/g,'""')+'"';
+const toCsv=()=>'\ufeff'+[COLS,...rows.map(r=>COLS.map(c=>c==='seconds_spent'?Math.round(r[c]):r[c]))].map(l=>l.map(quote).join(',')).join('\r\n')+'\r\n';
+$('download').onclick=()=>{save();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([toCsv()],{type:'text/csv'}));a.download=TASK.name+'.csv';a.click()};
+function parse(t){const out=[[]];let v='',q=false;t=t.replace(/^\ufeff/,'');
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){v+='"';i++}else q=false}else v+=c}
+    else if(c==='"')q=true;else if(c===','){out.at(-1).push(v);v=''}
+    else if(c==='\n'){out.at(-1).push(v);v='';out.push([])}else if(c!=='\r')v+=c}
+  if(v||out.at(-1).length)out.at(-1).push(v);return out.filter(l=>l.length>1)}
+function restore(t){const [head,...body]=parse(t),got={};body.forEach(l=>{const r=Object.fromEntries(head.map((h,i)=>[h,l[i]||'']));got[r.item]=r});
+  if(body.length!==TASK.items.length||!TASK.items.every(i=>got[i]))throw Error('This file belongs to a different task.');
+  rows=empty().map(r=>({...r,transcript:got[r.item].transcript||'',unclear_or_cut:got[r.item].unclear_or_cut||'',notes:got[r.item].notes||'',seconds_spent:+got[r.item].seconds_spent||0}));show(0)}
+$('load').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{restore(await f.text())}catch(x){alert(x.message)}e.target.value=''};
+show(0);
+</script></body></html>
