@@ -2,7 +2,7 @@
 
 Results go to private_outputs/eval/<name>.json on the `tanglish-asr` volume, in the same shape as
 modal_finetune.py::evaluate. Both models are gated on Hugging Face: accept each model's terms with
-the account whose token is stored in the Modal secret `huggingface` (key HF_TOKEN).
+the account whose token is stored in the Modal secret `huggingface-secret` (key HF_TOKEN).
 
 Usage (run from the repo root; smoke-test 20 clips first, then the full split under a new name):
     modal run experiments/modal_baselines.py::bodhan --name bodhan_flex_smoke --max-clips 20
@@ -36,7 +36,7 @@ CONFORMER_DECODERS = ('rnnt', 'ctc')
 
 app = modal.App('tanglish-baselines')
 volume = modal.Volume.from_name('tanglish-asr')
-hf_secret = modal.Secret.from_name('huggingface')
+hf_secret = modal.Secret.from_name('huggingface-secret')
 
 # Package versions of the October Bodhan run (its environment.json), which ran this model successfully.
 bodhan_image = (
