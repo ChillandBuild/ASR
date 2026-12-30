@@ -36,7 +36,5 @@ Submission is on hold (`output/journal/speech_communication/Author_review.md`).
 - `README.md` opening says small only, "no LoRA". Turbo with LoRA is the current best line of work.
 - `docs/whisper_finetune_results.md` says decoding blocks repeats. The scorer only has a length cap.
 - `docs/paper_handoff.md` Part B is older than its own Part A, which lists the corrections.
-- `Tanglish_ASR_Research_PRD.md` at the repo root is an older copy without the status section, and links to a removed file.
-  Use the one in `docs/`.
 - `docs/phase0_report.md` names the branch `research/tanglish-phase0`. It was merged into `main` and deleted on 2026-12-30.
 - `Data/README.md` names an IndicVoices folder that is not under `private_outputs/`; `README.md` has the right name.
