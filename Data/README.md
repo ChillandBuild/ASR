@@ -1,7 +1,6 @@
 # Data/
 
-Audio and transcripts live here. **Nothing in this folder except this README is committed to git.**
-Get the dataset from the project owner (shared privately) and copy it in.
+This folder is for recordings you add to the ASR pipeline. **Nothing in this folder except this README is committed to git.** The current IndicVoices audio and clip lists are under `private_outputs/indicvoices_tanglish_2026-11-25/` on the project machine.
 
 ## Expected layout
 
@@ -16,4 +15,3 @@ Data/
 - Each recording needs an entry in a config file (see `configs/example.json`).
 - Recording IDs: letters, numbers, `_` or `-` only (e.g. `speaker01_take01`).
 - Transcription rules: `docs/roman_tanglish_annotation_policy.md`.
-- Recording guide: `docs/recording_instructions.md`.

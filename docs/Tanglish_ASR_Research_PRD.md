@@ -177,7 +177,7 @@ Run a second converter on the identical stored A outputs. If the ranking changes
 - Log model prompts, temperature, beams, timestamps, segmentation, domains, cap triggers, retries, empty output, latency, memory and real-time factor. Match decoding within the Whisper family. Use supported decoding for competitors. Publish both native and converted strings where allowed.
 - Before scaling, run 20 development clips per pipeline including long utterances, heavy mixing, background noise, frequent suffixes, numbers and negation. Investigate every failure. Unresolved failures remain in the denominator as empty transcripts and get an explicit failure rate.
 - Keep **untuned Turbo**, **Bodhan Flex Romanised**, **Flex mixed → C** and **Parakeet Tamil Kili → C** as priority comparators [S01–S03]. Flex within-model comparison changes the requested mode and conversion step while holding weights fixed. Retain IndicConformer and optionally Core → C, Large V3 and a permission-compatible commercial recogniser. Document coverage gaps. Do not treat a Tamil native-script score as a Roman score.
-- Use [the run sheet](baseline_scoring_runsheet.md) for historical commands only. It predates the Flex and IndicConformer results. Check the [handoff](paper_handoff.md) first. The dropped Tamil Large V2 baseline is outside the core study.
+- The scoring commands are in the [README](../README.md#scoring-baselines). Flex and IndicConformer already have results. Check the [handoff](paper_handoff.md) first. The dropped Tamil Large V2 baseline is outside the core study.
 
 ### 4.3 Scale and robustness
 

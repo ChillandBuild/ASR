@@ -1,0 +1,24 @@
+# Git hooks. Turn on once per clone: lefthook install   (brew install lefthook gitleaks)
+# Paths are macOS/Linux (.venv/bin). Not tested on Windows (.venv\Scripts).
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: python-syntax
+      glob: "*.py"
+      run: .venv/bin/python -m py_compile {staged_files}
+
+    # The GitHub repo is public: a committed key is a leaked key.
+    - name: secrets
+      run: gitleaks git --staged --redact --no-banner .
+
+pre-push:
+  parallel: true
+  # The two patterns together cover every tests/test_*.py, including new files.
+  # Split because test_finetune.py takes most of the time (11s in parallel, 20s in one run).
+  jobs:
+    - name: tests-f
+      run: .venv/bin/python -m unittest discover -s tests -p "test_f*.py"
+
+    - name: tests-rest
+      run: .venv/bin/python -m unittest discover -s tests -p "test_[!f]*.py"

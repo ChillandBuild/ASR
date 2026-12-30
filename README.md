@@ -3,7 +3,7 @@
 Speech recognition for Tamil–English code-mixed speech (Tanglish), written in **Roman script**.
 Base model: OpenAI Whisper small (pinned Hub revision), full fine-tuning with the conv front-end (conv1/conv2) frozen; no LoRA.
 
-> Fresh start (24 Nov 2026): new dataset, new training. The earlier pilot (Oct 2026) is archived outside this repo.
+The current IndicVoices run is in `private_outputs/Indic Voices/` on the project machine. Its batch index covers 8,050 active clips across training, development, and test. Collaborators transcribing training batches can use the [Gemini handoff prompt](docs/gemini_train_only_handoff.txt).
 
 ## Repo layout
 
@@ -12,7 +12,7 @@ src/tanglish_asr/      core pipeline: audit → prepare → transcribe → revie
 experiments/           training + checkpoint evaluation scripts
 tests/                 unit tests (python -m unittest discover -s tests)
 configs/example.json   template: copy it and list your recordings
-docs/                  annotation policy, recording guide, CPU run guide
+docs/                  research plan, results and annotation policy
 references/            background papers (PDFs not committed)
 Data/                  audio + transcripts      (NOT in git, shared privately)
 private_outputs/       every run's output        (NOT in git)
@@ -157,6 +157,34 @@ Things to know before spending GPU money:
 - The Soup version is pinned in `src/tanglish_asr/soup_finetune.py` (`SOUP_VERSION`). Soup changes fast; re-check the config
   keys when you bump it.
 - A run name is used once: a rerun with the same name refuses to overwrite `runs/<run>/soup`.
+
+## Scoring baselines
+
+Compares our models with outside ones on the same 833 clips. These runs use a paid GPU: check with the project owner first.
+Run each model on 20 clips (`--max-clips 20`, name ending `_smoke`), read the outputs, then run all 833 under a name
+ending `_test`. Set `$env:PYTHONPATH = "src"` first, as above.
+
+```powershell
+# Untuned Turbo writes Tamil script, so the WER this prints is near 1.0. The fair score comes from score_baselines.
+.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::evaluate --model openai/whisper-large-v3-turbo --revision 41f01f3fe87f28c78e2fbf8b568835947dd65ed9 --name turbo_untuned_smoke --max-clips 20 --batch-size 4
+.venv\Scripts\python.exe -m modal run experiments/modal_finetune.py::evaluate --model openai/whisper-large-v3-turbo --revision 41f01f3fe87f28c78e2fbf8b568835947dd65ed9 --name turbo_untuned_test --batch-size 4
+
+# Bodhan Flex (Roman) and IndicConformer (Tamil script). Both need the Modal secret `huggingface` and their terms accepted.
+.venv\Scripts\python.exe -m modal run experiments/modal_baselines.py::bodhan --name bodhan_flex_test
+.venv\Scripts\python.exe -m modal run experiments/modal_baselines.py::conformer --name indic_conformer_test
+
+# Download the results from the Modal volume `tanglish-asr`
+foreach ($n in "turbo_soup_v1b_test","small_v2_specaug_test_cap","turbo_untuned_test","bodhan_flex_test","indic_conformer_test") {
+  .venv\Scripts\python.exe -m modal volume get tanglish-asr "eval/$n.json" "private_outputs/eval/$n.json"
+}
+
+# One table for all of them (runs locally, no GPU). Add --allow_partial to score smoke runs.
+.venv\Scripts\python.exe -m tanglish_asr.score_baselines --split private_outputs/finetune_data_v2/test.jsonl --candidates "private_outputs/Indic Voices/test_candidates.csv" --roman turbo_lora=private_outputs/eval/turbo_soup_v1b_test.json --roman small_run2=private_outputs/eval/small_v2_specaug_test_cap.json --roman bodhan_flex=private_outputs/eval/bodhan_flex_test.json --tamil turbo_untuned=private_outputs/eval/turbo_untuned_test.json --tamil indic_conformer=private_outputs/eval/indic_conformer_test.json --out private_outputs/eval/baseline_comparison
+```
+
+- Roman rows are scored against the Gemini Roman drafts, Tamil rows against IndicVoices' own Tamil transcripts. Compare
+  WER within a view, not across views.
+- Check before trusting the tolerant numbers: `turbo_lora` under `difflib@0.8` should forgive about 1,657 substitutions.
 
 ## Training
 

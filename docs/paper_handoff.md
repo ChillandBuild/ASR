@@ -68,8 +68,8 @@ A substituted word pair is forgiven when similarity is at or above the threshold
 6. **Error categories (Section 5.2)** are not built. Only spelling tolerance exists.
 
 ### A7. Still to run or decide
-- Untuned large-v3-turbo on the 833 clips (not run yet; commands in docs/baseline_scoring_runsheet.md). It should be scored in both views: Roman (expected near 1.0, it writes Tamil script) and Tamil.
-- **vasista22/whisper-tamil-large-v2 is dropped** by decision of 2026-12-19. Remove it from Section 6.2 and 7.4 of the draft and skip its run-sheet step.
+- Untuned large-v3-turbo on the 833 clips (not run yet; commands in README.md, "Scoring baselines"). It should be scored in both views: Roman (expected near 1.0, it writes Tamil script) and Tamil.
+- **vasista22/whisper-tamil-large-v2 is dropped** by decision of 2026-12-19. Remove it from Section 6.2 and 7.4 of the draft.
 - Final table command (score_baselines) once untuned turbo exists; small + SpecAugment can join the Roman view from its existing output file.
 - Whether Tamil-script models are also scored in Roman through a converter: undecided. Current choice is no converter.
 - Human-verified subset: planned about 300 clips, starting with the 105 validation clips, about 50 double-reviewed.
