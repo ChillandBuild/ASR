@@ -7,6 +7,8 @@ This repo is PUBLIC: no transcript text, speaker details, keys or private links 
 
 | Date | Decision | Why | Rejected / replaced | Source |
 |---|---|---|---|---|
+| 2026-12-30 | Do not argue that two-stage systems formalise speech | The suffix rule flags 124 changes for Flex but 0 for Kili + converter | Presenting formalisation as a result of having two stages | `docs/phase0_report.md` |
+| 2026-12-30 | Flex alone is too weak a comparator; include Kili + converter | It beats Flex by 12.8 points | Flex as the only two-stage baseline | PRD "Implementation status" |
 | 2026-12-30 | One plan only: the PRD. Finished or competing docs removed | Several plans disagreed with each other | Keeping old guides, the run sheet, the November plan and the Soup evaluation in `docs/` | All in git at commit 28778cf; the Eight Stage prompt was never committed and is in `~/Documents/ASR_archive/docs/` on K Prem's Mac |
 | 2026-12-27 | Paper question: does the model gain from writing Roman text directly, from better training transcripts, or from both? A tie is publishable. | The pilot cannot separate the two causes | "Beat existing systems", any "first" or broad-superiority claim | `docs/Tanglish_ASR_Research_PRD.md` |
 | 2026-12-27 | Primary outcome = blind listener preference on new external audio | All current references are machine drafts | WER on the 833 clips as the headline | same, section 6.1 |
@@ -33,7 +35,9 @@ Agreement with **machine drafts**, not confirmed accuracy. 833 clips, 1.98 h, 31
 | Turbo v4 (37.5 h of training audio) | 30.1% | 11.2% | `docs/turbo_soup_v4_results.md` |
 | Turbo v1b (16.4 h) | 30.8% | 11.7% | same |
 | Small + SpecAugment | 36.4% | 14.5% | `docs/whisper_finetune_results.md` |
+| Kili + `rules-v1` converter (external) | 41.1% | 14.8% | `docs/phase0_report.md` |
 | Bodhan Flex, romanised (external) | 53.9% | 16.3% | `docs/turbo_soup_v4_results.md` |
+| Untuned Turbo, as written | 100.5% | 92.3% | `docs/phase0_report.md` |
 
 - v4 minus v1b is -0.7 points, 95% interval -1.5 to +0.04. **Do not write that v4 is better.**
 - v1b appears as 31.1% and 30.8%. Same model: 30.8% uses the common word cap of ceil(6 x seconds) + 10. Say which one.

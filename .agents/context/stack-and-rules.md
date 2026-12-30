@@ -15,6 +15,7 @@
    (`evaluate.py`, `transcribe.py`). `data_contract.check_final_references` exists but no command calls it.
 4. The podcast clips all share one speaker ID, so the split checks cannot show that a podcast speaker is unseen.
 5. Some scripts overwrite existing output: `score_baselines.py`, `experiments/make_test_review.py`,
+   `experiments/make_baseline_review.py`,
    `experiments/evaluate_whisper_checkpoint.py`, and the test split in `indicvoices.py --add_test`.
 
 **Enforced by code. Do not weaken:**
@@ -38,6 +39,10 @@
 | Score outside models | `src/tanglish_asr/baseline_eval.py`, run by `experiments/modal_baselines.py` |
 | Comparison table, spelling-tolerant WER | `src/tanglish_asr/score_baselines.py`, `src/tanglish_asr/tolerant.py` |
 | Paper analysis on stored predictions | `src/tanglish_asr/study.py`, `stats.py`, `listening.py`, `variants.py`, `faithful_metrics.py` |
+| Transcribe with Kili (outside model, mixed script) | `experiments/modal_kili.py` |
+| Phase 0 checks: rebuild pilot counts, paired intervals | `experiments/phase0_reconcile.py`, `experiments/phase0_paired.py` |
+| Listener packs: 300-clip audit, suffix audit, sample size | `experiments/make_listener_pack.py`, `experiments/make_suffix_audit.py`, `experiments/simulate_listener_power.py` |
+| Build the v4 split; add Season 1 podcast clips | `experiments/build_combined_split.py`, `experiments/merge_season1.py` |
 | Tamil script to Roman | `src/tanglish_asr/translit.py` |
 | Loss formula for the paper; no trainer uses it | `src/tanglish_asr/training_objective.py` |
 | Old local scripts, avoid | `experiments/train_whisper_small_aligned.py`, `experiments/evaluate_whisper_checkpoint.py` |
