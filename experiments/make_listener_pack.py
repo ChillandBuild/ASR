@@ -59,6 +59,7 @@ def main() -> None:
         write_task(pack / f'listener_{who}/1_practice', f'listener_{who}_practice', 'Practice: 30 clips',
                    {item: Path(row['audio_path']) for item, row in practice.items()})
         write_task(pack / f'listener_{who}/2_main', f'listener_{who}_main', 'Main task: 300 clips', main_audio)
+    key_path.parent.mkdir(parents=True, exist_ok=True)
     with key_path.open('x', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(['item', 'clip_id', 'speaker_id', 'duration_s'])

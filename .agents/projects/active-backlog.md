@@ -1,6 +1,6 @@
 # Active Roadmap & Technical Debt
 
-Last checked against the docs: 2026-12-30. Full plan: `docs/Tanglish_ASR_Research_PRD.md`.
+Last checked against the docs: 2027-01-02. Full plan: `docs/Tanglish_ASR_Research_PRD.md`.
 First ten days, step by step: `output/handover/Tanglish_ASR_Handover.md`.
 
 ## Backlog
@@ -8,7 +8,7 @@ First ten days, step by step: `output/handover/Tanglish_ASR_Handover.md`.
 | # | Task | Priority | Status |
 |---|---|---|---|
 | 1 | Recover exact pilot inputs: test split, per-clip predictions, adapter, logs, checksums | P0 | Mostly done 2026-12-30: all pilot counts match (`docs/phase0_report.md`). Missing: v1b's run folder is not on the active Modal workspace, only its merged model was confirmed |
-| 2 | Two listeners transcribe the 300-clip sample | P0 | Blocked: needs permission to share the audio, and people. The 300-clip and suffix packs are built, not sent |
+| 2 | Two listeners transcribe the 300-clip sample | P0 | Blocked: needs permission to share the audio, and people. The 300-clip and suffix packs are built, not sent. Draft protocol, listener guide and analysis commands are ready (2027-01-02). The selection file with inclusion probabilities is still needed: `docs/phase1_pilot_protocol.md` sections 3 and 12 |
 | 3 | Confirm ethics review, consent and rights for every source, podcast above all | P0 | Open; blocks submission |
 | 4 | Report a spelling-aware score beside strict WER for v4 | P1 | Open |
 | 5 | Score v1b on the 404-clip podcast test, to see what the podcast hours gained | P1 | Open; needs GPU |

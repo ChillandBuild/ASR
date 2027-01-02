@@ -42,6 +42,7 @@
 | Transcribe with Kili (outside model, mixed script) | `experiments/modal_kili.py` |
 | Phase 0 checks: rebuild pilot counts, paired intervals | `experiments/phase0_reconcile.py`, `experiments/phase0_paired.py` |
 | Listener packs: 300-clip audit, suffix audit, sample size | `experiments/make_listener_pack.py`, `experiments/make_suffix_audit.py`, `experiments/simulate_listener_power.py` |
+| Analyse returned Phase 1 listener files | `experiments/phase1_audit.py`, `src/tanglish_asr/listener_audit.py`; protocol and guide are `docs/phase1_*.md` |
 | Build the v4 split; add Season 1 podcast clips | `experiments/build_combined_split.py`, `experiments/merge_season1.py` |
 | Tamil script to Roman | `src/tanglish_asr/translit.py` |
 | Loss formula for the paper; no trainer uses it | `src/tanglish_asr/training_objective.py` |
