@@ -29,15 +29,11 @@ How to write:
 | Join a Tamil ending to an English word with a hyphen | `office-ku`, `meeting-la` |
 | Spell the same Tamil word the same way every time | |
 | Take care with endings and negatives | `venum` and `venaam` mean different things |
-| Write numbers as the words you hear (see the note below) | `rendu`, `two hundred` |
+| Write numbers as the words you hear | `rendu`, `two hundred` |
 | Type `[unclear]` for a part you cannot make out, and tick the box | Do not guess |
 | Write names as you hear them; say in Notes if unsure | |
 
 Do not translate, summarise or correct grammar. Punctuation and capitals do not matter.
-
-Note on numbers: this follows the instructions on the listening page. The written annotation policy says to use
-digits for clear amounts. The project team has to settle this before the task starts; if they choose digits, the
-page must change too.
 
 ## Adjudicator: settling differences
 
@@ -57,6 +53,26 @@ listeners differ, ticked "unclear", or left a blank. **Never change the `_A` and
 - `[unclear]` cannot remain in a transcript. Exclude the clip instead.
 - A clip that one listener left blank must be excluded.
 - Save as **CSV UTF-8**, so Tamil characters and timestamps survive. Keep the column names.
+
+### Second sheet: marking words
+
+After the transcripts are locked you get `labels.csv`, with **every** kept clip. Do not change `transcript`. In each
+column list the matching words exactly as they appear there, separated by `;`. Leave a column empty if there are none.
+One word may go in several columns.
+
+| Column | Mark |
+|---|---|
+| `english` | English words, for example `meeting` |
+| `suffix` | Words with a Tamil ending that matters, for example `veetla; office-ku` |
+| `negation` | For example `venaam; illa` |
+| `person` | Words that show who is acting, for example `varuven` |
+| `name` | Names of people, places and products |
+| `number` | Numbers and amounts |
+| `particle` | Small words such as `da` |
+| `labeller_id` | Your agreed identifier, on **every** row, to show that you checked it |
+
+- If another spelling or form is equally faithful, add it after `|`: `two hundred | 200`.
+- If a word occurs twice and both count, list it twice.
 
 ## Comparison judges
 

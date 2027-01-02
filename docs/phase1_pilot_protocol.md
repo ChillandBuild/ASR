@@ -88,10 +88,14 @@ two roles, record it.
 5. **Lock:** after the language lead's check **(proposal)**, record the file's SHA-256. No model output is opened
    against these references before this point.
 
+6. **Category labels:** after the lock, the adjudicator marks words in all kept transcripts, not only the disputed
+   ones: English, suffix, negation, person, name, number, particle. The `labels` command writes the sheet. One
+   labeller gives no agreement figure for the labels **(proposal: a second person labels 30 clips)**.
+
 ## 6. Blinded comparison of three systems
 
 Systems: **Turbo**, **Flex** (Romanised) and **Kili + `rules-v1`**. All three pairs are compared **(proposal)**.
-Which Turbo adapter is used is an open decision.
+Turbo is **v1b**, the version the suffix audit uses (chosen 2027-01-02, confirmed by approving this protocol).
 
 - Convert Kili's mixed script first with `python -m tanglish_asr.study convert`.
 - Build one folder per pair with `python -m tanglish_asr.study tasks`, using the selection file as `--subset`.
@@ -125,13 +129,13 @@ the system file, the clips and their number.
 | System WER and CER | Against adjudicated references; weighted, with a speaker interval; unweighted sample counts beside them |
 | System differences | Every pair, paired, weighted, speakers resampled |
 | Draft against adjudicated | Share of clips changed, WER and CER |
+| Category accuracy | Share of marked words kept, changed or deleted, per system (`categories`). Sample counts, unweighted, no interval |
 | Comparison | Wins 1, both tie types 0.5, `equal` and `both_wrong` counted separately, `unjudgeable` left out of the score and its rate reported |
 | Suffix audit | Per system and kind: draft form heard, system form heard, both, neither, unclear, listeners disagree |
 | Time | Listener minutes from `seconds_spent` (a pause counts as 60 s at most) |
 
-**Not collected by the current sheets**, although the PRD asks for them: span labels for negation, person, names,
-switches or suffixes (so no per-category accuracy in the main audit), separate meaning, wording, formality and
-editing-effort ratings, speaker voice IDs, and time per comparison or adjudication. Decide before starting whether
+**Not collected by the current sheets**, although the PRD asks for them: separate meaning, wording, formality and
+editing-effort ratings, tense and switch-point labels, speaker voice IDs, and time per comparison or adjudication. Decide before starting whether
 to add them.
 
 ## 9. Analysis plan
@@ -165,6 +169,11 @@ python $P agreement --a listener_A_main.csv --b listener_B_main.csv --key select
 python $P score --a listener_A_main.csv --b listener_B_main.csv --adjudication adjudication_filled.csv \
     --key selection.csv --split test.jsonl --system turbo=T.json --system flex=F.json --system kili=K.json \
     --out $D/score.json
+python $P labels --a listener_A_main.csv --b listener_B_main.csv --adjudication adjudication_filled.csv \
+    --out $D/labels.csv
+python $P categories --labels labels_filled.csv --a listener_A_main.csv --b listener_B_main.csv \
+    --adjudication adjudication_filled.csv --key selection.csv --split test.jsonl \
+    --system turbo=T.json --system flex=F.json --system kili=K.json --out $D/categories.json
 python $P compare --judge j1=j1.csv --judge j2=j2.csv --comparison-key key_turbo_flex.csv --key selection.csv \
     --split test.jsonl --first turbo --second flex --out $D/turbo_flex.json
 python $P suffix --a words_A.csv --b words_B.csv --key suffix_key.csv --out $D/suffix.json
@@ -192,10 +201,11 @@ be very low or undefined when one label dominates.
 1. Permission to share the audio, and under what terms; ethics and consent.
 2. Who the listeners, adjudicator, language lead, judges and custodian are; pay and deadlines.
 3. The real selection list and inclusion probabilities (section 3).
-4. Numbers: the pack page says to write the words heard; [annotation policy](roman_tanglish_annotation_policy.md)
-   rule 5 says digits for clear amounts. Systems and drafts may differ too, which affects WER.
+4. Numbers: **words as heard** (chosen 2027-01-02, confirmed by approving this protocol). Annotation policy rule 5 now says so for listening
+   tasks. A system that writes digits is then charged word errors: report number errors separately, and accept the
+   digit form in the `number` label (`two hundred | 200`).
 5. Endings: `office-ku` is cleaned to `office ku`, which does not match `officeku`. Accept as is, or list variants.
-6. Turbo v1b or v4.
+6. Turbo: **v1b** (chosen 2027-01-02, confirmed by approving this protocol).
 7. Number of judges, and whether all three pairs are judged by everyone.
-8. Whether to add the missing fields in section 8.
+8. Whether the fields still missing in section 8 are needed.
 9. Every **(proposal)** above, and the thresholds in section 11.

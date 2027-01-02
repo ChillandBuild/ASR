@@ -113,6 +113,22 @@ class ScoreTest(unittest.TestCase):
             self.run_score({'s': ok}, key=[{**row, 'inclusion_probability': ''} for row in KEY])
 
 
+class CategoryTest(unittest.TestCase):
+    def test_marked_words_are_scored_per_category(self):
+        a, b = listeners()
+        done = filled(audit.agreement(a, b)[1])
+        sheet = [{**row, 'labeller_id': 'synthetic-tester'} for row in audit.label_sheet(a, b, done)]
+        self.assertEqual([row['item'] for row in sheet], ['item_1', 'item_2', 'item_3'])
+        sheet[0]['english'], sheet[2]['number'] = 'alpha; beta', 'one; two | 2'
+        system = {'s': result(['alpha x', 'gamma delta', 'one 2', 'z', 'z'])}
+        report = audit.category_report(a, b, done, sheet, KEY, SPLIT, system)['systems']['s']
+        self.assertEqual((report['english']['eligible'], report['english']['preserved']), (2, 1))
+        self.assertEqual(report['number']['preserved'], 2)
+        for change in ({'transcript': 'edited'}, {'labeller_id': ''}, {'english': 'absent'}, {'english': 'alpha; alpha'}):
+            with self.assertRaises(ValueError, msg=str(change)):
+                audit.category_report(a, b, done, [{**sheet[0], **change}] + sheet[1:], KEY, SPLIT, system)
+
+
 class ComparisonTest(unittest.TestCase):
     def test_ties_and_unjudgeable_are_separate(self):
         clips = [{'clip_id': f'fake{i}', 'audio_path': 'x'} for i in range(1, 5)]

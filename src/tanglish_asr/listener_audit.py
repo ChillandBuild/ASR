@@ -13,6 +13,7 @@ import collections
 import itertools
 
 from .evaluate import check_review, edit_counts, score_pairs
+from .faithful_metrics import clip_outcomes, summarise
 from .listening import decode_ratings
 from .normalize import cleanup
 from .stats import (CHOICE_SCORES, DRAWS, krippendorff_alpha, paired_bootstrap, percent_agreement,
@@ -23,6 +24,8 @@ PAGE_COLUMNS = ('item', 'audio', 'transcript', 'unclear_or_cut', 'notes', 'secon
 ADJUDICATOR_COLUMNS = ('adjudicated_transcript', 'reason', 'exclude', 'adjudicator_id', 'adjudicated_at')
 WORD_COLUMNS = ('item', 'audio', 'words_before', 'form_1', 'form_2', 'words_after', 'heard', 'same_meaning',
                 'actual_word', 'notes')
+
+CATEGORIES = ('english', 'suffix', 'negation', 'person', 'name', 'number', 'particle')
 
 
 def _by_item(rows: list[dict], name: str) -> dict:
@@ -138,6 +141,64 @@ def final_references(a: dict, b: dict, adjudication: list[dict]) -> tuple[dict, 
     return references, excluded
 
 
+def label_sheet(a: dict, b: dict, adjudication: list[dict]) -> list[dict]:
+    """One row per kept clip, for marking the words of each category in the locked reference."""
+    references, _ = final_references(a, b, adjudication)
+    return [{'item': item, 'audio': a[item]['audio'], 'transcript': references[item],
+             **dict.fromkeys(CATEGORIES, ''), 'labeller_id': ''} for item in a if item in references]
+
+
+def label_spans(row: dict) -> list[dict]:
+    """Cells read 'word; word'. 'two | 2' also accepts 2. A word listed twice means its next occurrence."""
+    spans = []
+    for category in CATEGORIES:
+        seen: collections.Counter = collections.Counter()
+        for entry in row[category].split(';'):
+            text, *accept = [part.strip() for part in entry.split('|')]
+            if not text:
+                if accept:
+                    raise ValueError(f"labels: {row['item']} {category} has an alternative without a word")
+                continue
+            spans.append({'category': category, 'text': text, 'accept': [form for form in accept if form],
+                          'occurrence': seen[cleanup(text)]})
+            seen[cleanup(text)] += 1
+    return spans
+
+
+def category_report(a: dict, b: dict, adjudication: list[dict], labels: list[dict], key: list[dict],
+                    split: list[dict], systems: dict[str, dict]) -> dict:
+    """Share of marked words each system kept, per category. Describes the sample; not weighted."""
+    chosen = selection(key, split)
+    _same_items(a, chosen, 'listener files against the selection key')
+    expected = _by_item(label_sheet(a, b, adjudication), 'references')
+    rows = _by_item(labels, 'labels')
+    _same_items(rows, expected, 'labels')
+    spans = {}
+    for item, row in rows.items():
+        if row['transcript'].split() != expected[item]['transcript'].split():
+            raise ValueError(f'labels: {item} changes the locked transcript')
+        if not row['labeller_id'].strip():
+            raise ValueError(f'labels: {item} has no labeller_id, so it may not have been checked')
+        spans[item] = label_spans(row)
+    records = [{**chosen[item]['record'], 'text': row['transcript']} for item, row in expected.items()]
+    report = {}
+    for name, result in systems.items():
+        outputs = {row['clip_id']: row['cleaned_text'] for row in _system_rows(name, result, records)}
+        report[name] = summarise([outcome for item, row in expected.items() for outcome in clip_outcomes(
+            row['transcript'], outputs[chosen[item]['record']['clip_id']], spans[item])])
+    return {'sample': 'audited clips, unweighted', 'clips': len(expected), 'systems': report}
+
+
+def _system_rows(name: str, result: dict, records: list[dict]) -> list[dict]:
+    if result.get('output_script') == 'mixed':
+        raise ValueError(f'{name}: convert mixed script first (python -m tanglish_asr.study convert)')
+    ids = [record['clip_id'] for record in records]
+    found = {row['clip_id']: row for row in result['predictions']}
+    if len(found) != len(result['predictions']) or not set(ids) <= set(found):
+        raise ValueError(f'{name}: predictions are duplicated or do not cover every audited clip')
+    return prediction_rows({**result, 'predictions': [found[i] for i in ids]}, records, name, 'adjudicated')
+
+
 def selection(key: list[dict], split: list[dict]) -> dict:
     """Item to split record, sampling weight and speaker group, from the frozen selection file."""
     records = {record['clip_id']: record for record in split}
@@ -179,18 +240,12 @@ def score(a: dict, b: dict, adjudication: list[dict], key: list[dict], split: li
     if not kept:
         raise ValueError('every clip is excluded')
     records = [{**chosen[item]['record'], 'text': references[item]} for item in kept]
-    ids = [record['clip_id'] for record in records]
     weights = {chosen[item]['record']['clip_id']: chosen[item]['weight'] for item in kept}
     groups = {chosen[item]['record']['clip_id']: chosen[item]['group'] for item in kept}
 
     report, counts = {'systems': {}, 'differences': {}}, {}
     for name, result in systems.items():
-        if result.get('output_script') == 'mixed':
-            raise ValueError(f'{name}: convert mixed script first (python -m tanglish_asr.study convert)')
-        found = {row['clip_id']: row for row in result['predictions']}
-        if len(found) != len(result['predictions']) or not set(ids) <= set(found):
-            raise ValueError(f'{name}: predictions are duplicated or do not cover every audited clip')
-        rows = prediction_rows({**result, 'predictions': [found[i] for i in ids]}, records, name, 'adjudicated')
+        rows = _system_rows(name, result, records)
         words = {row['clip_id']: (sum(row['error_counts'][k] for k in ('substitutions', 'deletions', 'insertions')),
                                   row['error_counts']['reference_units']) for row in rows}
         characters = {}
